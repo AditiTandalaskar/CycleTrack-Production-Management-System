@@ -4,7 +4,7 @@ A shop-floor production logging and analytics system for a small CNC/VMC machini
 
 > **Portfolio demo.** The plant ("Demo Precision Machining Co.") is fictional and every record is synthetic. The design is inspired by my manufacturing R&D internship, but **no real company, employee, machine or production data is used.**
 
-**Stack:** Python · Streamlit · MySQL 8 · pandas · Plotly · bcrypt
+**Stack:** Python · Streamlit · MySQL 8 · pandas · Plotly · bcrypt · Gemini API
 
 ## What it does
 
@@ -23,6 +23,40 @@ Key rules built into the system:
 - **Every change is audited** with before/after JSON snapshots.
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
 
+## Data-quality rules
+
+Every shift entry is checked before it is saved (`app/validation.py`):
+
+| Check | Result |
+|---|---|
+| Good + rejected > 1.3 × shift target | **Rejected**: physically impossible, probably a typing mistake |
+| Total downtime > shift length (12 h) | **Rejected** |
+| Efficiency > 120% | Saved, **flagged** for supervisor review |
+| Reject rate > 20% | Saved, **flagged** |
+| Downtime > planned productive time | Saved, **flagged** |
+
+Supervisors see flagged entries at the top of **Review Corrections**. Flags are also in the CSV export.
+
+## AI reports: how the AI is kept honest
+
+Supervisors, managers, plant head and owner can generate a **daily report** or a **monthly comparison** (page: *AI Reports*). `app/ai_reports.py` follows one rule: **the code computes every number; the AI only explains.**
+
+1. Python builds a JSON snapshot of computed metrics (totals, efficiency, rejects, downtime by reason, by shift/machine/part, month-on-month deltas).
+2. Gemini receives only that snapshot, with "use only these numbers" instructions and a fixed response schema.
+3. A **number check** scans the AI text and lists any figure not found in the snapshot.
+4. Reports are cached by a signature of the snapshot, so unchanged data never costs a second API call.
+
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env`. Without a key the rest of the app works normally. Existing databases need `sql/005_add_ai_reports.sql`.
+
+## Running the tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They need no database and no API key (Gemini is replaced by a fake client).
+
 ## Project history
 
 - **v0 (prototype):** built with Google AI Studio as a React + Express + SQLite app with Gemini summaries. Preserved on the [`archive/v0-typescript`](../../tree/archive/v0-typescript) branch.
@@ -31,8 +65,8 @@ Key rules built into the system:
 ## Roadmap
 
 - [x] Remove all real company data; fictional demo plant
-- [ ] Data-quality validation rules + automated tests
-- [ ] AI shift/month summaries grounded in computed numbers (Gemini, server-side key)
+- [x] Data-quality validation rules + automated tests
+- [x] AI daily/monthly reports grounded in computed numbers (Gemini, key kept in `.env`)
 - [ ] One year of synthetic production data with planted anomalies
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Next-month output forecast with a backtested baseline
@@ -51,6 +85,8 @@ Key rules built into the system:
 2. Open and execute `sql/001_init_schema.sql` (creates `production_mgmt` and all normalized tables).
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
+
+> **Upgrading an older database?** Run `sql/004_add_review_flags.sql` once to add the review-flags column.
 
 ### Step 3: Configure `.env` & Install Python Dependencies
 Open **PowerShell** in the project folder:

@@ -14,6 +14,7 @@ from app.calculations import (
 )
 from app.branding import COMPANY_NAME
 from app.db import db_connection
+from app.validation import check_shift_entry
 
 
 def get_system_settings() -> dict:
@@ -382,11 +383,18 @@ def create_production_record(
             f"Production date cannot be in the future ({production_date}). Latest allowed date is {date.today().isoformat()}.",
         )
 
+    if shift_code not in ("DAY", "NIGHT"):
+        return False, "Please select Day or Night shift."
     if good_actual_qty < 0 or rejected_qty < 0:
         return False, "Good and rejected quantities cannot be negative."
 
     with db_connection() as conn:
         cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, is_active FROM jobs WHERE id = %s", (job_id,))
+        j_row = cursor.fetchone()
+        if not j_row or not j_row["is_active"]:
+            cursor.close()
+            return False, "Selected job/part is inactive or invalid."
         cursor.execute("SELECT id, machine_type, is_active FROM machines WHERE id = %s", (machine_id,))
         m_row = cursor.fetchone()
         cursor.execute("SELECT id, operation_code, machine_type, is_active FROM operations WHERE id = %s", (operation_id,))
@@ -466,13 +474,24 @@ def create_production_record(
                     }
                 )
 
+            check = check_shift_entry(
+                good_actual_qty=good_actual_qty,
+                rejected_qty=rejected_qty,
+                target_quantity=target_qty,
+                allocated_hours=allocated_hours,
+                shift_duration_hours=float(settings["shift_duration_hours"]),
+                total_downtime_minutes=total_downtime,
+            )
+            if not check.ok:
+                return False, " ".join(check.errors)
+
             cursor.execute(
                 """
                 INSERT INTO production_records (
                   production_date, shift_code, machine_id, job_id, operation_id, operator_id,
                   allocated_hours, cycle_time_seconds, target_quantity, good_actual_qty, rejected_qty,
-                  total_downtime_minutes, notes, is_demo
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0)
+                  total_downtime_minutes, notes, review_flags, is_demo
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0)
                 """,
                 (
                     production_date,
@@ -488,6 +507,7 @@ def create_production_record(
                     rejected_qty,
                     round(total_downtime, 2),
                     notes.strip(),
+                    check.flags_text(),
                 ),
             )
             record_id = cursor.lastrowid
@@ -528,7 +548,10 @@ def create_production_record(
                 ),
             )
             conn.commit()
-            return True, f"Production record #{record_id} saved. Target quantity: {target_qty} pieces."
+            message = f"Production record #{record_id} saved. Target quantity: {target_qty} pieces."
+            if check.warnings:
+                message += " Note: " + " ".join(check.warnings)
+            return True, message
         except mysql.connector.IntegrityError:
             conn.rollback()
             return (
@@ -681,6 +704,17 @@ def resubmit_approved_record(
             effective_cycle_time = int(std_row["cycle_time_seconds"]) if std_row else cycle_time_seconds
 
             target_qty = calculate_target_quantity(effective_cycle_time, float(existing["allocated_hours"]))
+            settings = get_system_settings()
+            check = check_shift_entry(
+                good_actual_qty=good_actual_qty,
+                rejected_qty=rejected_qty,
+                target_quantity=target_qty or 0,
+                allocated_hours=float(existing["allocated_hours"]),
+                shift_duration_hours=float(settings["shift_duration_hours"]),
+                total_downtime_minutes=float(existing["total_downtime_minutes"]),
+            )
+            if not check.ok:
+                return False, " ".join(check.errors)
             before_json = json.dumps(
                 {
                     "cycle_time_seconds": existing["cycle_time_seconds"],
@@ -704,10 +738,18 @@ def resubmit_approved_record(
                 """
                 UPDATE production_records
                 SET cycle_time_seconds = %s, target_quantity = %s, good_actual_qty = %s,
-                    rejected_qty = %s, notes = %s, edit_window_open = 0, is_locked = 1
+                    rejected_qty = %s, notes = %s, review_flags = %s, edit_window_open = 0, is_locked = 1
                 WHERE id = %s
                 """,
-                (effective_cycle_time, target_qty, good_actual_qty, rejected_qty, notes.strip(), record_id),
+                (
+                    effective_cycle_time,
+                    target_qty,
+                    good_actual_qty,
+                    rejected_qty,
+                    notes.strip(),
+                    check.flags_text(),
+                    record_id,
+                ),
             )
             cursor.execute(
                 """
@@ -726,7 +768,10 @@ def resubmit_approved_record(
                 (record_id, user["id"], before_json, after_json),
             )
             conn.commit()
-            return True, "Correction saved and record is now permanently locked."
+            message = "Correction saved and record is now permanently locked."
+            if check.warnings:
+                message += " Note: " + " ".join(check.warnings)
+            return True, message
         finally:
             cursor.close()
 
