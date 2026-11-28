@@ -23,6 +23,29 @@ Key rules built into the system:
 - **Every change is audited** with before/after JSON snapshots.
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
 
+## Data-quality rules
+
+Every shift entry is checked before it is saved (`app/validation.py`):
+
+| Check | Result |
+|---|---|
+| Good + rejected > 1.3 × shift target | **Rejected**: physically impossible, probably a typing mistake |
+| Total downtime > shift length (12 h) | **Rejected** |
+| Efficiency > 120% | Saved, **flagged** for supervisor review |
+| Reject rate > 20% | Saved, **flagged** |
+| Downtime > planned productive time | Saved, **flagged** |
+
+Supervisors see flagged entries at the top of **Review Corrections**. Flags are also in the CSV export.
+
+## Running the tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They need no database.
+
 ## Project history
 
 - **v0 (prototype):** built with Google AI Studio as a React + Express + SQLite app with Gemini summaries. Preserved on the [`archive/v0-typescript`](../../tree/archive/v0-typescript) branch.
@@ -31,7 +54,7 @@ Key rules built into the system:
 ## Roadmap
 
 - [x] Remove all real company data; fictional demo plant
-- [ ] Data-quality validation rules + automated tests
+- [x] Data-quality validation rules + automated tests
 - [ ] AI shift/month summaries grounded in computed numbers (Gemini, server-side key)
 - [ ] One year of synthetic production data with planted anomalies
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
@@ -51,6 +74,8 @@ Key rules built into the system:
 2. Open and execute `sql/001_init_schema.sql` (creates `production_mgmt` and all normalized tables).
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
+
+> **Upgrading an older database?** Run `sql/004_add_review_flags.sql` once to add the review-flags column.
 
 ### Step 3: Configure `.env` & Install Python Dependencies
 Open **PowerShell** in the project folder:

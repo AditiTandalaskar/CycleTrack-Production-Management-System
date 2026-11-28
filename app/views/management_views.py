@@ -200,6 +200,7 @@ def render_management_workspace(page: str) -> None:
                         "Above-Target Output": r["above_target"],
                         "Reject Rate (%)": r["reject_rate"] if r["reject_rate"] is not None else "Unavailable",
                         "Total Downtime (min)": r["total_downtime_minutes"],
+                        "Review Flags": r.get("review_flags") or "",
                         "Notes": r["notes"] or "",
                     }
                     for r in records
@@ -217,6 +218,38 @@ def render_management_workspace(page: str) -> None:
 
     elif page == "Review Corrections":
         require_roles(("supervisor",))
+        flagged = [r for r in fetch_production_records(user=user) if r.get("review_flags")]
+        st.subheader(f"Entries Flagged for Review ({len(flagged)})")
+        if flagged:
+            st.caption(
+                "Saved entries that passed the hard checks but look unusual "
+                "(efficiency above 120%, reject rate above 20%, or very long downtime)."
+            )
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "Record ID": r["id"],
+                            "Date": r["production_date"],
+                            "Shift": r["shift_code"],
+                            "Machine": r["machine_code"],
+                            "Operator": r["operator_name"],
+                            "Job": r["job_code"],
+                            "Target": r["target_quantity"],
+                            "Good": r["good_actual_qty"],
+                            "Rejected": r["rejected_qty"],
+                            "Downtime (min)": r["total_downtime_minutes"],
+                            "Flags": r["review_flags"],
+                        }
+                        for r in flagged
+                    ]
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+        else:
+            st.caption("No flagged entries.")
+
         st.subheader("Operator Correction Requests Review")
         status_choice = st.selectbox("Status Filter", ["PENDING", "APPROVED", "COMPLETED", "REJECTED", "ALL"])
         reqs = fetch_correction_requests(user, status_choice)

@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS production_records (
   rejected_qty INT NOT NULL,
   total_downtime_minutes DECIMAL(8,2) NOT NULL DEFAULT 0.00,
   notes TEXT NULL,
+  review_flags VARCHAR(255) NULL,
   is_demo TINYINT(1) NOT NULL DEFAULT 0,
   correction_request_used TINYINT(1) NOT NULL DEFAULT 0,
   edit_window_open TINYINT(1) NOT NULL DEFAULT 0,
