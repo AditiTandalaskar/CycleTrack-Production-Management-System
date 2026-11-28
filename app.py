@@ -1,12 +1,13 @@
 import streamlit as st
-from app.branding import APP_TITLE, COMPANY_NAME
+from app.auth import render_password_change
+from app.branding import APP_FULL_NAME, APP_NAME
 from app.ui_theme import apply_theme_css
 from app.views.login import render_login_page
 from app.views.operator_views import render_operator_workspace
 from app.views.management_views import render_management_workspace
 
 st.set_page_config(
-    page_title=f"{COMPANY_NAME} — {APP_TITLE}",
+    page_title=APP_FULL_NAME,
     layout="wide",
 )
 
@@ -18,7 +19,7 @@ apply_theme_css(st.session_state["dark_mode"])
 user = st.session_state.get("current_user")
 
 with st.sidebar:
-    st.markdown(f"### {COMPANY_NAME}")
+    st.markdown(f"### {APP_NAME}")
     dark_toggle = st.toggle("Dark Navy Theme", value=st.session_state["dark_mode"])
     if dark_toggle != st.session_state["dark_mode"]:
         st.session_state["dark_mode"] = dark_toggle
@@ -26,6 +27,10 @@ with st.sidebar:
 
 if not user:
     render_login_page()
+    st.stop()
+
+if user.get("must_change_password"):
+    render_password_change(user, first_login=True)
     st.stop()
 
 with st.sidebar:
@@ -71,11 +76,16 @@ with st.sidebar:
     selected_page = st.radio("Navigation", nav_options)
 
     st.divider()
+    if st.button("Change Password", use_container_width=True):
+        st.session_state["show_password_change"] = True
     if st.button("Sign Out", use_container_width=True):
         st.session_state.pop("current_user", None)
         st.rerun()
 
-st.title(COMPANY_NAME)
+st.title(APP_FULL_NAME)
+if st.session_state.get("show_password_change"):
+    render_password_change(user, first_login=False)
+    st.stop()
 if user["role"] == "operator":
     render_operator_workspace(selected_page)
 else:

@@ -1,1 +1,1 @@
-# Package marker for CNC/VMC Production Management System (demo)
+# Package marker for CycleTrack Production Management System

@@ -2,7 +2,7 @@ from datetime import date
 import pandas as pd
 import plotly.express as px
 import streamlit as st
-from app.auth import hash_password, require_roles
+from app.auth import hash_password, require_roles, validate_new_password
 from app.calculations import aggregate_metrics
 from app.db import db_connection
 from app.views.ai_report_view import render_ai_reports
@@ -51,10 +51,10 @@ def render_management_workspace(page: str) -> None:
         k1.metric("Total Target", f"{summary['total_target']:,} pcs")
         k2.metric("Good Output", f"{summary['total_good_output']:,} pcs")
         eff = summary["overall_production_efficiency"]
-        k3.metric("Production Efficiency", f"{eff}%" if eff is not None else "Unavailable")
+        k3.metric("Production Efficiency", f"{eff}%" if eff is not None else "–")
         k4.metric("Shortfall", f"{summary['total_shortfall']:,} pcs")
         rr = summary["overall_reject_rate"]
-        k5.metric("Reject Rate", f"{rr}%" if rr is not None else "Unavailable")
+        k5.metric("Reject Rate", f"{rr}%" if rr is not None else "–")
         k6.metric("Total Downtime", f"{summary['total_downtime_minutes']:.0f} min")
 
         if page == "Production Overview":
@@ -357,10 +357,11 @@ def render_management_workspace(page: str) -> None:
             u_emp = uc2.text_input("Employee Code")
             u_full = uc3.text_input("Full Name")
             u_role = uc4.selectbox("Role", ["operator", "supervisor", "manager", "plant_head", "owner"])
-            u_pw = st.text_input("Initial Password (min 6 chars)", type="password")
+            u_pw = st.text_input("Starting password (the person must change it at first sign-in)", type="password")
             if st.form_submit_button("Create User"):
-                if len(u_pw) < 6 or not u_name.strip():
-                    st.error("Username and password (6+ chars) are required.")
+                pw_problem = validate_new_password(u_pw)
+                if not u_name.strip() or pw_problem:
+                    st.error(f"Username is required and the starting password must be strong ({pw_problem or 'ok'}).")
                 else:
                     with db_connection() as conn:
                         cur = conn.cursor(dictionary=True)

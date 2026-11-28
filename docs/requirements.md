@@ -1,14 +1,15 @@
-# Product requirements (v1)
+# CycleTrack — product requirements (v1)
 
 ## Purpose and boundary
 
-A local portfolio demo of a production management system for a small CNC/VMC machining plant. The plant is fictional and all records are synthetic. No real company, employee, machine or production data is used.
+A production management system for a CNC/VMC machining plant (8 CNC + 2 VMC, two 12-hour shifts), running locally on one PC with MySQL.
 
 ## Users and access
 
 - **Operators** submit production records and see only their own records. They can request one correction per record.
 - **Supervisors** approve or reject correction requests. An approval permits one operator edit and resubmission; the record is then locked. Supervisors also split a machine's productive hours when several jobs share it in a shift.
-- **Managers, plant head and owner** browse all records, analytics and reports. Owner manages plant setup. All administrative edits are audited.
+- **Managers, plant head and owner** browse all records, analytics and reports. Owner manages plant setup and user accounts. All administrative edits are audited.
+- Every person has a personal account and must replace the starting password at first sign-in.
 
 ## Production entry
 
@@ -25,10 +26,10 @@ Shift window is 12 hours with 8 productive hours used as the target basis. Night
 - Aggregates use summed counts, never averages of row percentages
 - Downtime is shown as reported; the system does not claim an exact number of parts lost to a cause
 
-## Demo fleet and parts
+## Fleet and parts
 
-8 CNC turning centres (CNC-1…CNC-8) and 2 vertical machining centres (VMC-1, VMC-2). 9 illustrative two/three-wheeler components. Operations OP-10 and OP-20 run on CNC; OP-30 runs on VMC.
+8 CNC turning centres (CNC-1…CNC-8) and 2 vertical machining centres (VMC-1, VMC-2). 9 two/three-wheeler components. Operations OP-10 and OP-20 run on CNC; OP-30 runs on VMC.
 
 ## Planned (see README roadmap)
 
-Data-quality rules, AI summaries, synthetic one-year dataset, OEE, forecasting, Docker.
+OEE, downtime Pareto, forecasting, Docker.

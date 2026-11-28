@@ -12,7 +12,7 @@ from app.calculations import (
     calculate_total_produced,
     convert_duration_to_minutes,
 )
-from app.branding import COMPANY_NAME
+from app.branding import APP_FULL_NAME
 from app.db import db_connection
 from app.validation import check_shift_entry
 
@@ -25,7 +25,7 @@ def get_system_settings() -> dict:
         cursor.close()
         return row or {
             "id": 1,
-            "company_name": COMPANY_NAME,
+            "company_name": APP_FULL_NAME,
             "productive_hours_per_shift": 8.0,
             "shift_duration_hours": 12.0,
             "retention_months": 18,

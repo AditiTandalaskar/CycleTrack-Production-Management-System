@@ -1,4 +1,4 @@
--- CNC/VMC Production Management System (portfolio demo, fictional plant)
+-- CycleTrack Production Management System
 -- Migration 001: Normalized MySQL 8.0 Schema
 -- Run in MySQL Workbench or mysql CLI as an administrative user during initial setup.
 
@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS users (
   role_id INT NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
+  must_change_password TINYINT(1) NOT NULL DEFAULT 1,
+  password_changed_at DATETIME NULL,
   is_demo TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles(id)
@@ -30,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS system_settings (
   id TINYINT PRIMARY KEY,
-  company_name VARCHAR(160) NOT NULL DEFAULT 'Demo Precision Machining Co.',
+  company_name VARCHAR(160) NOT NULL DEFAULT 'CycleTrack Production Management System',
   productive_hours_per_shift DECIMAL(5,2) NOT NULL DEFAULT 8.00,
   shift_duration_hours DECIMAL(5,2) NOT NULL DEFAULT 12.00,
   retention_months INT NOT NULL DEFAULT 18,

@@ -1,6 +1,6 @@
 import streamlit as st
 from app.auth import authenticate_user
-from app.branding import APP_TITLE, COMPANY_NAME, DEMO_NOTICE
+from app.branding import APP_FULL_NAME, APP_TAGLINE
 
 SHAFT_SVG = """
 <svg viewBox="0 0 520 190" style="width:100%;max-width:500px;height:auto;" xmlns="http://www.w3.org/2000/svg">
@@ -14,16 +14,16 @@ SHAFT_SVG = """
   <rect x="370" y="72" width="60" height="46" fill="#BAE6FD" fill-opacity="0.4" stroke="#0284C7" stroke-width="1.5"/>
   <polygon points="430,72 444,80 444,110 430,118" fill="#BAE6FD" fill-opacity="0.45" stroke="#0284C7" stroke-width="1.5"/>
   <text x="260" y="168" text-anchor="middle" font-size="11" font-family="monospace" fill="#0284C7">
-    2W/3W TRANSMISSION SHAFT · OP-10 / OP-20 · DEMO PLANT
+    2W/3W TRANSMISSION SHAFT · OP-10 / OP-20 · CYCLETRACK
   </text>
 </svg>
 """
 
 
 def render_login_page() -> None:
-    st.title(COMPANY_NAME)
+    st.title(APP_FULL_NAME)
     st.markdown(
-        f'<p class="pm-muted">{APP_TITLE}</p>',
+        f'<p class="pm-muted">{APP_TAGLINE}</p>',
         unsafe_allow_html=True,
     )
 
@@ -33,7 +33,7 @@ def render_login_page() -> None:
             st.subheader("Daily CNC & VMC Shift Production Logging and Review")
             st.write("Every shift, every spindle, every part — tracked digitally from shop floor to plant review.")
             st.markdown(SHAFT_SVG, unsafe_allow_html=True)
-            st.caption("Demo fleet: 8 CNC & 2 VMC · Shift window: 12 hours · Target basis: 8 productive hours")
+            st.caption("Fleet: 8 CNC & 2 VMC · Shift window: 12 hours · Target basis: 8 productive hours")
 
     with col_right:
         with st.form("login_form"):
@@ -48,14 +48,4 @@ def render_login_page() -> None:
                     st.rerun()
                 else:
                     st.error("Invalid username or password, or account is inactive.")
-        st.info(DEMO_NOTICE)
-        with st.expander("Demo accounts"):
-            st.markdown(
-                "Password for every demo account: `demo123`\n\n"
-                "| Role | Username |\n|---|---|\n"
-                "| Operator | `op01` … `op14` |\n"
-                "| Supervisor | `sup01`, `sup02` |\n"
-                "| Manager | `mgr01` |\n"
-                "| Plant head | `head01` |\n"
-                "| Owner | `owner01` |"
-            )
+        st.caption("Accounts are created by the plant owner. Contact your supervisor or the owner for login help.")
