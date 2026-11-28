@@ -1,0 +1,6 @@
+{
+  "name": "Aavishkar Engineering Private Limited — Production Management System",
+  "description": "Internal CNC/VMC shift production logging, efficiency tracking, downtime analysis, correction approval workflow, and on-demand reporting for Aavishkar Engineering Private Limited.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
