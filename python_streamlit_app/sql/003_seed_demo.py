@@ -3,7 +3,6 @@ Idempotent Plant 1 initialization seeder for Aavishkar Engineering Private Limit
 Run once after executing sql/001_init_schema.sql and sql/002_create_app_user.sql:
     python sql/003_seed_demo.py
 """
-from datetime import date, timedelta
 import json
 import sys
 from pathlib import Path
@@ -11,7 +10,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.auth import hash_password
-from app.calculations import calculate_target_quantity
 from app.db import db_connection
 
 
@@ -27,6 +25,7 @@ def run_seed() -> None:
         roles = [
             ("operator", "Operator", "Submits shift entries and views only own production records"),
             ("supervisor", "Supervisor", "Reviews operator correction requests, allocates split-shift hours, and monitors shop-floor status"),
+            ("manager", "Manager", "Reviews overall plant production charts, all operator records, and generates reports"),
             ("plant_head", "Plant Head", "Oversees assigned plant production performance, charts, records, and generates CSV reports"),
             ("owner", "Owner", "Full company visibility across production, supervisor permissions, activity logs, and plant setup"),
         ]
@@ -62,6 +61,7 @@ def run_seed() -> None:
             ("op14", "EMP-114", "Tushar Nikam", "operator"),
             ("sup01", "SUP-201", "Vikram Deshmukh", "supervisor"),
             ("sup02", "SUP-202", "Anjali Joshi", "supervisor"),
+            ("mgr01", "MGR-301", "Sanjay Deshmukh", "manager"),
             ("head01", "PHD-401", "Mahesh Kulkarni", "plant_head"),
             ("owner01", "OWN-501", "Arvind Sawant", "owner"),
         ]
@@ -137,14 +137,10 @@ def run_seed() -> None:
 
         cursor.execute("SELECT id, username FROM users")
         user_map = {r["username"]: r["id"] for r in cursor.fetchall()}
-        cursor.execute("SELECT id, machine_code FROM machines")
-        machine_map = {r["machine_code"]: r["id"] for r in cursor.fetchall()}
         cursor.execute("SELECT id, job_code FROM jobs")
         job_map = {r["job_code"]: r["id"] for r in cursor.fetchall()}
         cursor.execute("SELECT id, operation_code FROM operations")
         op_map = {r["operation_code"]: r["id"] for r in cursor.fetchall()}
-        cursor.execute("SELECT id, reason_code FROM downtime_reasons")
-        reason_map = {r["reason_code"]: r["id"] for r in cursor.fetchall()}
 
         # Standard cycle times (seconds/part) per Job + Operation (CNC OP-10/OP-20, VMC OP-30)
         standards = [
@@ -176,92 +172,12 @@ def run_seed() -> None:
             standards,
         )
 
-        today = date.today()
-        split_date = (today - timedelta(days=1)).isoformat()
-        cursor.execute(
-            """
-            INSERT INTO shift_allocations (production_date, shift_code, machine_id, job_id, operation_id, allocated_hours, allocated_by, note)
-            VALUES (%s, 'DAY', %s, %s, %s, 4.00, %s, 'Split shift batch 1')
-            """,
-            (split_date, machine_map["CNC-3"], job_map["THF-01"], op_map["OP-10"], user_map["sup01"]),
-        )
-        cursor.execute(
-            """
-            INSERT INTO shift_allocations (production_date, shift_code, machine_id, job_id, operation_id, allocated_hours, allocated_by, note)
-            VALUES (%s, 'DAY', %s, %s, %s, 4.00, %s, 'Split shift batch 2')
-            """,
-            (split_date, machine_map["CNC-3"], job_map["MMF-02"], op_map["OP-20"], user_map["sup01"]),
-        )
-
-        sample_entries = [
-            (0, "DAY", "CNC-1", "THF-01", "OP-10", "op01", 8.0, 180, 152, 2, "External threading insert indexed at mid-shift.", [("TOOL_CHANGE", 18, "minutes", "Threading insert replaced")]),
-            (0, "DAY", "CNC-2", "PBW-03", "OP-10", "op02", 8.0, 75, 374, 4, "Concentric boss step within tolerance.", [("NEW_JOB_SETUP", 15, "minutes", "Jaw alignment check")]),
-            (0, "DAY", "VMC-1", "MMF-02", "OP-30", "op03", 8.0, 195, 138, 2, "6 PCD mounting holes peck-drilled & counterbored cleanly.", [("MACHINE_MAINTENANCE", 25, "minutes", "Coolant pump strainer cleaned")]),
-            (1, "DAY", "CNC-3", "THF-01", "OP-10", "op01", 4.0, 180, 76, 1, "First half of split shift.", [("NEW_JOB_SETUP", 15, "minutes", "Chuck jaw changeover")]),
-            (1, "DAY", "CNC-3", "MMF-02", "OP-20", "op05", 4.0, 75, 186, 2, "Second half of split shift.", []),
-            (1, "NIGHT", "CNC-5", "FRD-04", "OP-10", "op06", 8.0, 95, 276, 5, "Night shift MIDC feeder voltage drop.", [("POWER_OFF", 40, "minutes", "Feeder trip at 01:15")]),
-            (1, "NIGHT", "VMC-2", "PCP-05", "OP-30", "op07", 8.0, 345, 79, 1, "6 radial kidney slots finish-milled cleanly.", [("NO_LOAD", 20, "minutes", "Waiting for turned blanks")]),
-            (2, "DAY", "CNC-6", "HSR-07", "OP-10", "op09", 8.0, 150, 174, 4, "Heavy roughing passes with tailstock support.", [("MACHINE_MAINTENANCE", 1.0, "hours", "Tailstock center alignment checked")]),
-            (3, "DAY", "VMC-1", "ESD-09", "OP-30", "op04", 8.0, 390, 69, 1, "4th-axis rotary spline indexing run.", [("TOOL_CHANGE", 20, "minutes", "Form end mill inspected")]),
-        ]
-
-        for days_ago, shift, m_code, j_code, op_code, op_user, hrs, cyc, good, rej, note, stops in sample_entries:
-            pdate = (today - timedelta(days=days_ago)).isoformat()
-            target = calculate_target_quantity(cyc, hrs) or 0
-            total_dt = sum(v * 60.0 if u == "hours" else v for _, v, u, _ in stops)
-            is_pending = op_user == "op06" and days_ago == 1
-
-            cursor.execute(
-                """
-                INSERT INTO production_records (
-                  production_date, shift_code, machine_id, job_id, operation_id, operator_id,
-                  allocated_hours, cycle_time_seconds, target_quantity, good_actual_qty, rejected_qty,
-                  total_downtime_minutes, notes, is_demo, correction_request_used
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s)
-                """,
-                (
-                    pdate,
-                    shift,
-                    machine_map[m_code],
-                    job_map[j_code],
-                    op_map[op_code],
-                    user_map[op_user],
-                    hrs,
-                    cyc,
-                    target,
-                    good,
-                    rej,
-                    round(total_dt, 2),
-                    note,
-                    1 if is_pending else 0,
-                ),
-            )
-            rec_id = cursor.lastrowid
-            for r_code, val, unit, st_note in stops:
-                mins = val * 60.0 if unit == "hours" else val
-                cursor.execute(
-                    """
-                    INSERT INTO downtime_events (record_id, reason_id, duration_minutes, entered_value, entered_unit, note)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    """,
-                    (rec_id, reason_map[r_code], round(mins, 2), val, unit, st_note),
-                )
-
-            if is_pending:
-                cursor.execute(
-                    """
-                    INSERT INTO correction_requests (record_id, requested_by, request_reason, proposed_changes_summary, status)
-                    VALUES (%s, %s, 'Count mismatch on shift tally sheet', 'Good actual qty should be 284 instead of 276', 'PENDING')
-                    """,
-                    (rec_id, user_map["op06"]),
-                )
-
         cursor.execute(
             """
             INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
             VALUES ('system_settings', 1, 'PLANT_SETUP_INITIALIZED', %s, NULL, %s, 'Initialized Plant 1 fleet (8 CNC + 2 VMC), 9 components, and standard Job+Operation cycle times.')
             """,
-            (user_map["owner01"], json.dumps({"machines": 10, "jobs": 9, "standards": 22, "operators": 14})),
+            (user_map["owner01"], json.dumps({"machines": 10, "jobs": 9, "standards": 22, "operators": 14, "supervisors": 2, "managers": 1})),
         )
         conn.commit()
         cursor.close()

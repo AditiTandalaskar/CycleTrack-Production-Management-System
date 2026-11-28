@@ -731,7 +731,7 @@ def resubmit_approved_record(
 
 
 def fetch_correction_requests(user: dict, status_filter: str = "ALL") -> list[dict]:
-    if user["role"] not in ("operator", "supervisor", "owner"):
+    if user["role"] not in ("operator", "supervisor", "manager", "owner"):
         return []
     conditions = ["1=1"]
     params: list[Any] = []

@@ -813,7 +813,7 @@ export async function generateDailyAiReport(
     `Prepare a concise daily shop-floor production report for Aavishkar Engineering Private Limited (Plant 1, CNC & VMC machining) for date ${dateStr}.`,
     `Strict rules:`,
     `- Use ONLY the exact numbers provided in the JSON data below. Never invent any figures.`,
-    `- Write "summary_lines" as 3 to 4 clear, information-dense single-sentence lines so a busy Supervisor, Plant Head, or Owner can read the entire day in 2 minutes.`,
+    `- Write "summary_lines" as 3 to 4 clear, information-dense single-sentence lines so a busy Supervisor, Manager, Plant Head, or Owner can read the entire day in 2 minutes.`,
     `- Cover: (1) good output vs target & production efficiency, (2) Day/Night shift or machine/job highlights, (3) top downtime reasons & rejection counts, (4) immediate shop-floor focus.`,
     `- Write 2 to 3 practical "priority_actions" for the next shift.`,
     ``,

@@ -1,6 +1,7 @@
 export type RoleName =
   | 'operator'
   | 'supervisor'
+  | 'manager'
   | 'plant_head'
   | 'owner';
 

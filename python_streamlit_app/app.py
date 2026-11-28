@@ -44,7 +44,7 @@ with st.sidebar:
             "Downtime Analysis",
             "All Records",
         ]
-    elif user["role"] == "plant_head":
+    elif user["role"] in ("manager", "plant_head"):
         nav_options = [
             "Production Overview",
             "Machine Performance",

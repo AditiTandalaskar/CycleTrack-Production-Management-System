@@ -39,7 +39,7 @@ python sql/003_seed_demo.py
 ```
 
 This initializes:
-- 14 individual operator accounts (`op01`–`op14`), 2 supervisors (`sup01`, `sup02`), 1 plant head (`head01`), and 1 owner (`owner01`) with `bcrypt`-hashed passwords.
+- 14 individual operator accounts (`op01`–`op14`), 2 supervisors (`sup01`, `sup02`), 1 manager (`mgr01`), 1 plant head (`head01`), and 1 owner (`owner01`) with `bcrypt`-hashed passwords.
 - **Plant 1 Fleet (`8 CNC + 2 VMC`)**: `CNC-1` to `CNC-8` and `VMC-1` to `VMC-2`.
 - 9 machined components (`THF-01` to `ESD-09`), operations (`OP-10`, `OP-20` on CNC; `OP-30` on VMC), 22 standard cycle times per Job + Operation, and Plant 1 downtime reasons (`No Load`, `Power Off`, `New Job Setup`, `Tool Change`, `Machine Maintenance`, and `Other` requiring a note).
 
@@ -56,7 +56,7 @@ Your browser will open automatically at `http://localhost:8501`.
 
 | Table | Purpose |
 | :--- | :--- |
-| `roles` | Defines the 4 system roles (`operator`, `supervisor`, `plant_head`, `owner`). |
+| `roles` | Defines the 5 system roles (`operator`, `supervisor`, `manager`, `plant_head`, `owner`). |
 | `users` | Individual user accounts with employee codes, role foreign key, and `bcrypt` password hash. |
 | `system_settings` | Configurable plant rules: `productive_hours_per_shift` (default `8.00`), `shift_duration_hours` (default `12.00`), `retention_months` (default `18`). |
 | `machines` | Configurable Plant 1 CNC and VMC machine master list (`CNC-1`..`CNC-8`, `VMC-1`, `VMC-2`). |

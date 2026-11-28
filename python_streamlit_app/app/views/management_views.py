@@ -19,7 +19,7 @@ from app.queries import (
 
 
 def render_management_workspace(page: str) -> None:
-    user = require_roles(("supervisor", "plant_head", "owner"))
+    user = require_roles(("supervisor", "manager", "plant_head", "owner"))
     master = get_master_data(active_only=False)
 
     if page in (
@@ -205,7 +205,7 @@ def render_management_workspace(page: str) -> None:
                     for r in records
                 ]
             )
-            if user["role"] in ("plant_head", "owner"):
+            if user["role"] in ("manager", "plant_head", "owner"):
                 st.download_button(
                     label="Download On-Demand CSV Report",
                     data=export_df.to_csv(index=False).encode("utf-8"),
@@ -319,7 +319,7 @@ def render_management_workspace(page: str) -> None:
             u_name = uc1.text_input("Username")
             u_emp = uc2.text_input("Employee Code")
             u_full = uc3.text_input("Full Name")
-            u_role = uc4.selectbox("Role", ["operator", "supervisor", "plant_head", "owner"])
+            u_role = uc4.selectbox("Role", ["operator", "supervisor", "manager", "plant_head", "owner"])
             u_pw = st.text_input("Initial Password (min 6 chars)", type="password")
             if st.form_submit_button("Create User"):
                 if len(u_pw) < 6 or not u_name.strip():

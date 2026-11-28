@@ -153,7 +153,7 @@ export function ManagementDashboard({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-[#0B1F3A] dark:text-white">
-              {user.role === 'plant_head' || user.role === 'owner'
+              {user.role === 'manager' || user.role === 'plant_head' || user.role === 'owner'
                 ? 'Plant Production Filters & On-Demand Report'
                 : 'Shop-Floor Production Filters'}
             </h2>
@@ -180,7 +180,7 @@ export function ManagementDashboard({
                 <span>Reports & AI Insights</span>
               </button>
             )}
-            {(user.role === 'plant_head' || user.role === 'owner') && (
+            {(user.role === 'manager' || user.role === 'plant_head' || user.role === 'owner') && (
               <button
                 type="button"
                 onClick={handleExportCsv}

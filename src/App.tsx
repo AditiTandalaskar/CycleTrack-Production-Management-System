@@ -45,6 +45,7 @@ interface NavItem {
 const ROLE_LABELS: Record<AuthUser['role'], string> = {
   operator: 'Operator',
   supervisor: 'Supervisor',
+  manager: 'Manager',
   plant_head: 'Plant Head',
   owner: 'Owner',
 };
@@ -124,7 +125,7 @@ export default function App() {
             { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
             { key: 'mgmt:records', label: 'All Records', icon: ClipboardList },
           ]
-        : user.role === 'plant_head'
+        : user.role === 'manager' || user.role === 'plant_head'
           ? [
               { key: 'mgmt:overview', label: 'Production Overview', icon: BarChart3 },
               { key: 'reports:insights', label: 'Reports & AI Insights', icon: FileText },

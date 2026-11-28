@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction } from 'express';
 export type RoleName =
   | 'operator'
   | 'supervisor'
+  | 'manager'
   | 'plant_head'
   | 'owner';
 

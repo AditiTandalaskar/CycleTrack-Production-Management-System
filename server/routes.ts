@@ -997,11 +997,11 @@ export function createApiRouter(): Router {
     }
   );
 
-  // Correction Requests (Operators see own; Supervisors & Owner see all)
+  // Correction Requests (Operators see own; Supervisors, Manager & Owner see all)
   router.get(
     '/corrections',
     requireAuth,
-    requireRoles('operator', 'supervisor', 'owner'),
+    requireRoles('operator', 'supervisor', 'manager', 'owner'),
     (req: AuthenticatedRequest, res: Response) => {
       const db = getDb();
     const conditions: string[] = ['1=1'];
@@ -1199,7 +1199,7 @@ export function createApiRouter(): Router {
   router.get(
     '/dashboard',
     requireAuth,
-    requireRoles('supervisor', 'plant_head', 'owner'),
+    requireRoles('supervisor', 'manager', 'plant_head', 'owner'),
     (req: AuthenticatedRequest, res: Response) => {
       const db = getDb();
       const rows = queryFilteredRecords(req);
@@ -1313,11 +1313,11 @@ export function createApiRouter(): Router {
     }
   );
 
-  // On-demand CSV Report (Reporting is for Plant Head & Owner only)
+  // On-demand CSV Report (Reporting is for Manager, Plant Head & Owner)
   router.get(
     '/reports/csv',
     requireAuth,
-    requireRoles('plant_head', 'owner'),
+    requireRoles('manager', 'plant_head', 'owner'),
     (req: AuthenticatedRequest, res: Response) => {
       const rows = queryFilteredRecords(req).map(enrichRecord);
       const headers = [
@@ -1388,11 +1388,11 @@ export function createApiRouter(): Router {
     }
   );
 
-  // Daily & Monthly Reports + AI Insights (Allowed: Supervisor, Plant Head, Owner; Blocked: Operator)
+  // Daily & Monthly Reports + AI Insights (Allowed: Supervisor, Manager, Plant Head, Owner; Blocked: Operator)
   router.get(
     '/reports/overview',
     requireAuth,
-    requireRoles('supervisor', 'plant_head', 'owner'),
+    requireRoles('supervisor', 'manager', 'plant_head', 'owner'),
     (req: AuthenticatedRequest, res: Response) => {
       const date = typeof req.query.date === 'string' ? req.query.date : undefined;
       const month = typeof req.query.month === 'string' ? req.query.month : undefined;
@@ -1413,7 +1413,7 @@ export function createApiRouter(): Router {
   router.post(
     '/reports/daily/generate',
     requireAuth,
-    requireRoles('supervisor', 'plant_head', 'owner'),
+    requireRoles('supervisor', 'manager', 'plant_head', 'owner'),
     async (req: AuthenticatedRequest, res: Response) => {
       const date = typeof req.body?.date === 'string' ? req.body.date : '';
       try {
@@ -1432,7 +1432,7 @@ export function createApiRouter(): Router {
   router.post(
     '/reports/monthly/generate',
     requireAuth,
-    requireRoles('supervisor', 'plant_head', 'owner'),
+    requireRoles('supervisor', 'manager', 'plant_head', 'owner'),
     async (req: AuthenticatedRequest, res: Response) => {
       const month = typeof req.body?.month === 'string' ? req.body.month : '';
       const compareMonth =

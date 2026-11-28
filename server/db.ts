@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.ts';
-import { calculateTargetQuantity } from './calculations.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.join(DATA_DIR, 'aavishkar_production.db');
@@ -226,12 +225,6 @@ function initializeSchema(db: DatabaseSync): void {
   }
 }
 
-function formatDateDaysAgo(daysAgo: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() - daysAgo);
-  return date.toISOString().slice(0, 10);
-}
-
 function seedPlantDataIfEmpty(db: DatabaseSync): void {
   const roleCount = db.prepare('SELECT COUNT(*) AS cnt FROM roles').get() as { cnt: number };
   if (roleCount.cnt > 0) {
@@ -246,6 +239,7 @@ function seedPlantDataIfEmpty(db: DatabaseSync): void {
     const roles: Array<[string, string, string]> = [
       ['operator', 'Operator', 'Submits shift entries and views only own production records'],
       ['supervisor', 'Supervisor', 'Reviews operator correction requests, allocates split-shift hours, and monitors shop-floor status'],
+      ['manager', 'Manager', 'Reviews overall plant production charts, all operator records, and generates reports'],
       ['plant_head', 'Plant Head', 'Oversees assigned plant production performance, charts, records, and generates CSV reports'],
       ['owner', 'Owner', 'Full company visibility across production, supervisor permissions, activity logs, and plant setup'],
     ];
@@ -278,6 +272,7 @@ function seedPlantDataIfEmpty(db: DatabaseSync): void {
       ['op14', 'EMP-114', 'Tushar Nikam', 'operator'],
       ['sup01', 'SUP-201', 'Vikram Deshmukh', 'supervisor'],
       ['sup02', 'SUP-202', 'Anjali Joshi', 'supervisor'],
+      ['mgr01', 'MGR-301', 'Sanjay Deshmukh', 'manager'],
       ['head01', 'PHD-401', 'Mahesh Kulkarni', 'plant_head'],
       ['owner01', 'OWN-501', 'Arvind Sawant', 'owner'],
     ];
@@ -354,14 +349,10 @@ function seedPlantDataIfEmpty(db: DatabaseSync): void {
 
     const userIdByUsername = (u: string) =>
       (db.prepare('SELECT id FROM users WHERE username = ?').get(u) as { id: number }).id;
-    const machineIdByCode = (c: string) =>
-      (db.prepare('SELECT id FROM machines WHERE machine_code = ?').get(c) as { id: number }).id;
     const jobIdByCode = (c: string) =>
       (db.prepare('SELECT id FROM jobs WHERE job_code = ?').get(c) as { id: number }).id;
     const opIdByCode = (c: string) =>
       (db.prepare('SELECT id FROM operations WHERE operation_code = ?').get(c) as { id: number }).id;
-    const reasonIdByCode = (c: string) =>
-      (db.prepare('SELECT id FROM downtime_reasons WHERE reason_code = ?').get(c) as { id: number }).id;
 
     // Standard Cycle Times (seconds per part) by Job + Operation
     // CNC Ops = OP-10 & OP-20; VMC Op = OP-30 (where component routing requires VMC)
@@ -406,327 +397,12 @@ function seedPlantDataIfEmpty(db: DatabaseSync): void {
       insertStandard.run(jobIdByCode(jCode), opIdByCode(oCode), sec);
     }
 
-    const sup01Id = userIdByUsername('sup01');
     const owner01Id = userIdByUsername('owner01');
-
-    // Split-shift allocation on CNC-3 for yesterday (4h + 4h = 8h)
-    const splitDate = formatDateDaysAgo(1);
-    const cnc3Id = machineIdByCode('CNC-3');
-    db.prepare(
-      `INSERT INTO shift_allocations (production_date, shift_code, machine_id, job_id, operation_id, allocated_hours, allocated_by, note)
-       VALUES (?, 'DAY', ?, ?, ?, 4.0, ?, 'Split shift batch 1')`
-    ).run(splitDate, cnc3Id, jobIdByCode('THF-01'), opIdByCode('OP-10'), sup01Id);
-    db.prepare(
-      `INSERT INTO shift_allocations (production_date, shift_code, machine_id, job_id, operation_id, allocated_hours, allocated_by, note)
-       VALUES (?, 'DAY', ?, ?, ?, 4.0, ?, 'Split shift batch 2')`
-    ).run(splitDate, cnc3Id, jobIdByCode('MMF-02'), opIdByCode('OP-20'), sup01Id);
-
-    interface SeedEntry {
-      daysAgo: number;
-      shift: 'DAY' | 'NIGHT';
-      machine: string;
-      job: string;
-      op: string;
-      operator: string;
-      hours: number;
-      cycleSec: number;
-      good: number;
-      rejected: number;
-      notes: string;
-      stoppages: Array<{ reason: string; value: number; unit: 'minutes' | 'hours'; note: string }>;
-    }
-
-    const seedEntries: SeedEntry[] = [
-      {
-        daysAgo: 0,
-        shift: 'DAY',
-        machine: 'CNC-1',
-        job: 'THF-01',
-        op: 'OP-10',
-        operator: 'op01',
-        hours: 8,
-        cycleSec: 180,
-        good: 152,
-        rejected: 2,
-        notes: 'External threading insert indexed at mid-shift.',
-        stoppages: [{ reason: 'TOOL_CHANGE', value: 18, unit: 'minutes', note: 'Threading insert replaced' }],
-      },
-      {
-        daysAgo: 0,
-        shift: 'DAY',
-        machine: 'CNC-2',
-        job: 'PBW-03',
-        op: 'OP-10',
-        operator: 'op02',
-        hours: 8,
-        cycleSec: 75,
-        good: 374,
-        rejected: 4,
-        notes: 'Concentric boss step within +/- 0.02 mm.',
-        stoppages: [{ reason: 'NEW_JOB_SETUP', value: 15, unit: 'minutes', note: 'Jaw alignment check' }],
-      },
-      {
-        daysAgo: 0,
-        shift: 'DAY',
-        machine: 'VMC-1',
-        job: 'MMF-02',
-        op: 'OP-30',
-        operator: 'op03',
-        hours: 8,
-        cycleSec: 195,
-        good: 138,
-        rejected: 2,
-        notes: '6 PCD mounting holes peck-drilled & counterbored cleanly.',
-        stoppages: [{ reason: 'MACHINE_MAINTENANCE', value: 25, unit: 'minutes', note: 'Coolant pump strainer cleaned' }],
-      },
-      {
-        daysAgo: 1,
-        shift: 'DAY',
-        machine: 'CNC-3',
-        job: 'THF-01',
-        op: 'OP-10',
-        operator: 'op01',
-        hours: 4,
-        cycleSec: 180,
-        good: 76,
-        rejected: 1,
-        notes: 'First half of split shift.',
-        stoppages: [{ reason: 'NEW_JOB_SETUP', value: 15, unit: 'minutes', note: 'Chuck jaw changeover' }],
-      },
-      {
-        daysAgo: 1,
-        shift: 'DAY',
-        machine: 'CNC-3',
-        job: 'MMF-02',
-        op: 'OP-20',
-        operator: 'op05',
-        hours: 4,
-        cycleSec: 75,
-        good: 186,
-        rejected: 2,
-        notes: 'Second half of split shift — back-face & chamfer.',
-        stoppages: [],
-      },
-      {
-        daysAgo: 1,
-        shift: 'NIGHT',
-        machine: 'CNC-5',
-        job: 'FRD-04',
-        op: 'OP-10',
-        operator: 'op06',
-        hours: 8,
-        cycleSec: 95,
-        good: 276,
-        rejected: 5,
-        notes: 'Night shift MIDC feeder voltage drop.',
-        stoppages: [
-          { reason: 'POWER_OFF', value: 40, unit: 'minutes', note: 'Feeder trip at 01:15' },
-          { reason: 'TOOL_CHANGE', value: 15, unit: 'minutes', note: 'Boring bar tip changed' },
-        ],
-      },
-      {
-        daysAgo: 1,
-        shift: 'NIGHT',
-        machine: 'VMC-2',
-        job: 'PCP-05',
-        op: 'OP-30',
-        operator: 'op07',
-        hours: 8,
-        cycleSec: 345,
-        good: 79,
-        rejected: 1,
-        notes: '6 radial kidney slots finish-milled cleanly.',
-        stoppages: [{ reason: 'NO_LOAD', value: 20, unit: 'minutes', note: 'Waiting for turned blanks from CNC-4' }],
-      },
-      {
-        daysAgo: 2,
-        shift: 'DAY',
-        machine: 'CNC-4',
-        job: 'GFS-06',
-        op: 'OP-10',
-        operator: 'op08',
-        hours: 8,
-        cycleSec: 155,
-        good: 179,
-        rejected: 3,
-        notes: 'Circlip groove width verified with go/no-go gauge.',
-        stoppages: [{ reason: 'TOOL_CHANGE', value: 14, unit: 'minutes', note: 'Grooving insert indexed' }],
-      },
-      {
-        daysAgo: 2,
-        shift: 'DAY',
-        machine: 'CNC-6',
-        job: 'HSR-07',
-        op: 'OP-10',
-        operator: 'op09',
-        hours: 8,
-        cycleSec: 150,
-        good: 174,
-        rejected: 4,
-        notes: 'Heavy roughing passes with tailstock support.',
-        stoppages: [{ reason: 'MACHINE_MAINTENANCE', value: 1, unit: 'hours', note: 'Tailstock center alignment checked' }],
-      },
-      {
-        daysAgo: 3,
-        shift: 'DAY',
-        machine: 'CNC-7',
-        job: 'SSS-08',
-        op: 'OP-10',
-        operator: 'op10',
-        hours: 8,
-        cycleSec: 135,
-        good: 204,
-        rejected: 2,
-        notes: 'Live-center support stable across slender stepped journals.',
-        stoppages: [{ reason: 'TOOL_CHANGE', value: 16, unit: 'minutes', note: 'Finish insert swapped' }],
-      },
-      {
-        daysAgo: 3,
-        shift: 'NIGHT',
-        machine: 'CNC-8',
-        job: 'ESD-09',
-        op: 'OP-20',
-        operator: 'op11',
-        hours: 8,
-        cycleSec: 140,
-        good: 207,
-        rejected: 2,
-        notes: 'Spline blank OD held within tolerance; target exceeded.',
-        stoppages: [],
-      },
-      {
-        daysAgo: 3,
-        shift: 'DAY',
-        machine: 'VMC-1',
-        job: 'ESD-09',
-        op: 'OP-30',
-        operator: 'op04',
-        hours: 8,
-        cycleSec: 390,
-        good: 69,
-        rejected: 1,
-        notes: '4th-axis rotary spline indexing run.',
-        stoppages: [{ reason: 'TOOL_CHANGE', value: 20, unit: 'minutes', note: 'Form end mill inspected' }],
-      },
-      {
-        daysAgo: 4,
-        shift: 'DAY',
-        machine: 'CNC-1',
-        job: 'THF-01',
-        op: 'OP-20',
-        operator: 'op01',
-        hours: 8,
-        cycleSec: 75,
-        good: 368,
-        rejected: 4,
-        notes: 'Waiting on QA tray recount.',
-        stoppages: [{ reason: 'NO_LOAD', value: 24, unit: 'minutes', note: 'OP-10 semi-finished tray transfer' }],
-      },
-      {
-        daysAgo: 5,
-        shift: 'DAY',
-        machine: 'CNC-2',
-        job: 'PBW-03',
-        op: 'OP-20',
-        operator: 'op01',
-        hours: 8,
-        cycleSec: 45,
-        good: 625,
-        rejected: 6,
-        notes: 'Final tally confirmed after bin recount.',
-        stoppages: [{ reason: 'TOOL_CHANGE', value: 14, unit: 'minutes', note: 'Finish insert replaced' }],
-      },
-    ];
-
-    const insertRecord = db.prepare(`
-      INSERT INTO production_records (
-        production_date, shift_code, machine_id, job_id, operation_id, operator_id,
-        allocated_hours, cycle_time_seconds, target_quantity, good_actual_qty, rejected_qty,
-        total_downtime_minutes, notes, is_demo, correction_request_used, edit_window_open, is_locked
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-    `);
-
-    const insertDowntime = db.prepare(`
-      INSERT INTO downtime_events (record_id, reason_id, duration_minutes, entered_value, entered_unit, note)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-
-    for (const e of seedEntries) {
-      const targetQty = calculateTargetQuantity(e.cycleSec, e.hours) ?? 0;
-      const totalDowntime = e.stoppages.reduce(
-        (sum, s) => sum + (s.unit === 'hours' ? s.value * 60 : s.value),
-        0
-      );
-
-      const isOp01Approved = e.operator === 'op01' && e.daysAgo === 4;
-      const isOp01Completed = e.operator === 'op01' && e.daysAgo === 5;
-      const isOp06Pending = e.operator === 'op06' && e.daysAgo === 1;
-
-      const corrUsed = isOp01Approved || isOp01Completed || isOp06Pending ? 1 : 0;
-      const editOpen = isOp01Approved ? 1 : 0;
-      const locked = isOp01Completed ? 1 : 0;
-
-      const res = insertRecord.run(
-        formatDateDaysAgo(e.daysAgo),
-        e.shift,
-        machineIdByCode(e.machine),
-        jobIdByCode(e.job),
-        opIdByCode(e.op),
-        userIdByUsername(e.operator),
-        e.hours,
-        e.cycleSec,
-        targetQty,
-        e.good,
-        e.rejected,
-        Number(totalDowntime.toFixed(2)),
-        e.notes,
-        corrUsed,
-        editOpen,
-        locked
-      );
-      const recordId = Number(res.lastInsertRowid);
-
-      for (const s of e.stoppages) {
-        const mins = s.unit === 'hours' ? s.value * 60 : s.value;
-        insertDowntime.run(recordId, reasonIdByCode(s.reason), mins, s.value, s.unit, s.note);
-      }
-
-      if (isOp06Pending) {
-        db.prepare(`
-          INSERT INTO correction_requests (record_id, requested_by, request_reason, proposed_changes_summary, status)
-          VALUES (?, ?, 'Count mismatch on shift tally sheet', 'Good actual qty should be 284 instead of 276', 'PENDING')
-        `).run(recordId, userIdByUsername('op06'));
-      }
-
-      if (isOp01Approved) {
-        db.prepare(`
-          INSERT INTO correction_requests (record_id, requested_by, request_reason, proposed_changes_summary, status, reviewed_by, review_note, reviewed_at)
-          VALUES (?, ?, 'Final inspection tray added 8 good parts', 'Update good actual qty from 368 to 376', 'APPROVED', ?, 'Verified against QA bin slip; one-time edit approved.', datetime('now'))
-        `).run(recordId, userIdByUsername('op01'), sup01Id);
-      }
-
-      if (isOp01Completed) {
-        db.prepare(`
-          INSERT INTO correction_requests (record_id, requested_by, request_reason, proposed_changes_summary, status, reviewed_by, review_note, reviewed_at, completed_at)
-          VALUES (?, ?, 'Rejected count corrected after re-check', 'Updated rejected qty from 9 to 6', 'COMPLETED', ?, 'Approved after QA confirmation.', datetime('now', '-2 days'), datetime('now', '-1 days'))
-        `).run(recordId, userIdByUsername('op01'), sup01Id);
-
-        db.prepare(`
-          INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
-          VALUES ('production_record', ?, 'OPERATOR_CORRECTION_RESUBMIT', ?, ?, ?, 'Operator completed approved one-time correction and record locked.')
-        `).run(
-          recordId,
-          userIdByUsername('op01'),
-          JSON.stringify({ good_actual_qty: 622, rejected_qty: 9 }),
-          JSON.stringify({ good_actual_qty: 625, rejected_qty: 6 })
-        );
-      }
-    }
 
     db.prepare(`
       INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
       VALUES ('system_settings', 1, 'PLANT_SETUP_INITIALIZED', ?, NULL, ?, 'Initialized Plant 1 fleet (8 CNC + 2 VMC), 9 components, and standard Job+Operation cycle times.')
-    `).run(owner01Id, JSON.stringify({ machines: 10, jobs: 9, standards: 22, operators: 14 }));
+    `).run(owner01Id, JSON.stringify({ machines: 10, jobs: 9, standards: 22, operators: 14, supervisors: 2, managers: 1 }));
 
     db.exec('COMMIT');
   } catch (err) {

@@ -204,9 +204,11 @@ export function ReportsInsightsView({ user }: ReportsInsightsViewProps) {
   const roleLabel =
     user.role === 'supervisor'
       ? 'Supervisor'
-      : user.role === 'plant_head'
-        ? 'Plant Head'
-        : 'Owner';
+      : user.role === 'manager'
+        ? 'Manager'
+        : user.role === 'plant_head'
+          ? 'Plant Head'
+          : 'Owner';
 
   return (
     <div className="space-y-6">
@@ -290,7 +292,7 @@ export function ReportsInsightsView({ user }: ReportsInsightsViewProps) {
                 01. Daily Production Report (Quick 3–4 Line Digest)
               </h3>
               <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-                Concise daily shift summary for rapid 5-minute supervisor, plant head, and owner review.
+                Concise daily shift summary for rapid 5-minute supervisor, manager, plant head, and owner review.
               </p>
             </div>
 
