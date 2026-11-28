@@ -21,7 +21,7 @@ def load_config() -> AppConfig:
     db_name = os.getenv("DB_NAME", "production_mgmt").strip()
     db_user = os.getenv("DB_USER", "").strip()
     db_password = os.getenv("DB_PASSWORD", "")
-    app_env = os.getenv("APP_ENV", "local_demo").strip()
+    app_env = os.getenv("APP_ENV", "local").strip()
 
     if not db_user or not db_password:
         raise RuntimeError(

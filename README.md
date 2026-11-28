@@ -1,8 +1,6 @@
-# CNC/VMC Production Management System
+# CycleTrack Production Management System
 
-A shop-floor production logging and analytics system for a small CNC/VMC machining plant. Operators log each shift's output, rejects and stoppages; supervisors approve corrections; managers see machine, part, operator and downtime analytics and export reports.
-
-> **Portfolio demo.** The plant ("Demo Precision Machining Co.") is fictional and every record is synthetic. The design is inspired by my manufacturing R&D internship, but **no real company, employee, machine or production data is used.**
+CycleTrack is a shop-floor production logging and analytics system for a CNC/VMC machining plant, built during my manufacturing R&D internship for a plant with 8 CNC turning centres and 2 vertical machining centres. Operators log each shift's output, rejects and stoppages; supervisors approve corrections; managers see machine, part, operator and downtime analytics and export reports.
 
 **Stack:** Python · Streamlit · MySQL 8 · pandas · Plotly · bcrypt · Gemini API
 
@@ -22,6 +20,14 @@ Key rules built into the system:
 - **Duplicate entries are blocked** by a unique key on (date, shift, machine, part, operation, operator).
 - **Every change is audited** with before/after JSON snapshots.
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
+
+## Sign-in and passwords
+
+- Every person has their own account; there are no shared logins.
+- Passwords are stored only as bcrypt hashes.
+- Setup gives each account a starting password (set privately in `.env`). **Each person must replace it with their own password the first time they sign in**, and can change it any time from the sidebar.
+- New passwords need at least 8 characters with letters and numbers.
+- The owner can create new accounts and deactivate old ones (deactivated accounts cannot sign in, but their records are kept).
 
 ## Data-quality rules
 
@@ -55,19 +61,18 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They need no database and no API key (Gemini is replaced by a fake client).
+The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They also cover the password rules. They need no database and no API key (Gemini is replaced by a fake client).
 
 ## Project history
 
 - **v0 (prototype):** built with Google AI Studio as a React + Express + SQLite app with Gemini summaries. Preserved on the [`archive/v0-typescript`](../../tree/archive/v0-typescript) branch.
-- **v1 (this branch):** Python + Streamlit + MySQL rebuild, extended with data-quality rules, tests and analytics (see roadmap).
+- **v1 (current):** Python + Streamlit + MySQL rebuild, extended with data-quality rules, tests and analytics (see roadmap).
 
 ## Roadmap
 
-- [x] Remove all real company data; fictional demo plant
 - [x] Data-quality validation rules + automated tests
 - [x] AI daily/monthly reports grounded in computed numbers (Gemini, key kept in `.env`)
-- [ ] One year of synthetic production data with planted anomalies
+- [x] Personal accounts with first-sign-in password change
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Next-month output forecast with a backtested baseline
 - [ ] Docker Compose (MySQL + app) one-command setup
@@ -86,7 +91,7 @@ The tests cover the target formula, aggregate maths (summed counts vs. averaged 
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run `sql/004_add_review_flags.sql` once to add the review-flags column.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`.
 
 ### Step 3: Configure `.env` & Install Python Dependencies
 Open **PowerShell** in the project folder:
@@ -103,16 +108,18 @@ pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Edit `.env` in Notepad and set `DB_PASSWORD` to the password you chose in Step 2.
+Edit `.env` in Notepad and set:
+- `DB_PASSWORD`: the password you chose in Step 2
+- `INITIAL_PASSWORD`: the starting password for all staff accounts (8+ characters, letters and numbers). Share it privately; everyone must change it at first sign-in.
 
-### Step 4: Initialize the Demo Plant & Staff Accounts
+### Step 4: Set Up the Plant & Staff Accounts
 ```powershell
-python sql/003_seed_demo.py
+python sql/003_seed_plant_setup.py
 ```
 
 This initializes:
-- 14 individual operator accounts (`op01`–`op14`), 2 supervisors (`sup01`, `sup02`), 1 manager (`mgr01`), 1 plant head (`head01`), and 1 owner (`owner01`) with `bcrypt`-hashed passwords.
-- **Demo fleet (`8 CNC + 2 VMC`)**: `CNC-1` to `CNC-8` and `VMC-1` to `VMC-2`.
+- 14 individual operator accounts (`op01`–`op14`), 2 supervisors (`sup01`, `sup02`), 1 manager (`mgr01`), 1 plant head (`head01`), and 1 owner (`owner01`), all using `INITIAL_PASSWORD` and required to change it at first sign-in.
+- **Machine fleet (`8 CNC + 2 VMC`)**: `CNC-1` to `CNC-8` and `VMC-1` to `VMC-2`.
 - 9 machined components (`THF-01` to `ESD-09`), operations (`OP-10`, `OP-20` on CNC; `OP-30` on VMC), 22 standard cycle times per Job + Operation, and common downtime reasons (`No Load`, `Power Off`, `New Job Setup`, `Tool Change`, `Machine Maintenance`, and `Other` requiring a note).
 
 ### Step 5: Start the Streamlit Application
@@ -129,7 +136,7 @@ Your browser will open automatically at `http://localhost:8501`.
 | Table | Purpose |
 | :--- | :--- |
 | `roles` | Defines the 5 system roles (`operator`, `supervisor`, `manager`, `plant_head`, `owner`). |
-| `users` | Individual user accounts with employee codes, role foreign key, and `bcrypt` password hash. |
+| `users` | Individual user accounts with employee codes, role, `bcrypt` password hash, active switch and first-sign-in password flag. |
 | `system_settings` | Configurable plant rules: `productive_hours_per_shift` (default `8.00`), `shift_duration_hours` (default `12.00`), `retention_months` (default `18`). |
 | `machines` | Configurable CNC and VMC machine master list (`CNC-1`..`CNC-8`, `VMC-1`, `VMC-2`). |
 | `jobs` | Configurable 2-Wheeler / 3-Wheeler component master list (`job_code`, `part_name`, `vehicle_segment`). |

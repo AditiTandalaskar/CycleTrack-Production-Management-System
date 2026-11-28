@@ -35,10 +35,10 @@ def render_operator_workspace(page: str) -> None:
         c1.metric("Total Target", f"{summary['total_target']:,} pcs")
         c2.metric("Good Output", f"{summary['total_good_output']:,} pcs")
         eff = summary["overall_production_efficiency"]
-        c3.metric("Production Efficiency", f"{eff}%" if eff is not None else "Unavailable")
+        c3.metric("Production Efficiency", f"{eff}%" if eff is not None else "–")
         c4.metric("Shortfall", f"{summary['total_shortfall']:,} pcs")
         rr = summary["overall_reject_rate"]
-        c5.metric("Reject Rate", f"{rr}%" if rr is not None else "Unavailable")
+        c5.metric("Reject Rate", f"{rr}%" if rr is not None else "–")
         c6.metric("Total Downtime", f"{summary['total_downtime_minutes']:.0f} min")
 
         st.subheader("Your Recent Submissions")

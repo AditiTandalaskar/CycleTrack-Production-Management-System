@@ -1,16 +1,32 @@
 """
-Idempotent demo-plant initialization seeder (fictional plant, synthetic master data).
+One-time plant setup: roles, staff accounts, machines, parts, operations,
+standard cycle times and downtime reasons.
 Run once after executing sql/001_init_schema.sql and sql/002_create_app_user.sql:
-    python sql/003_seed_demo.py
+    python sql/003_seed_plant_setup.py
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.auth import hash_password
+from app.auth import hash_password, validate_new_password
 from app.db import db_connection
+
+
+def load_initial_password() -> str:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    pw = os.getenv("INITIAL_PASSWORD", "")
+    problem = validate_new_password(pw)
+    if pw.startswith("CHANGE_ME") or problem:
+        sys.exit(
+            "Set INITIAL_PASSWORD in .env before running setup "
+            f"({problem or 'replace the placeholder value'})."
+        )
+    return pw
 
 
 def run_seed() -> None:
@@ -37,7 +53,7 @@ def run_seed() -> None:
         cursor.execute(
             """
             INSERT INTO system_settings (id, company_name, productive_hours_per_shift, shift_duration_hours, retention_months)
-            VALUES (1, 'Demo Precision Machining Co.', 8.00, 12.00, 18)
+            VALUES (1, 'CycleTrack Production Management System', 8.00, 12.00, 18)
             """
         )
 
@@ -45,27 +61,27 @@ def run_seed() -> None:
         role_map = {r["role_key"]: r["id"] for r in cursor.fetchall()}
 
         staff_users = [
-            ("op01", "EMP-101", "Demo Operator 01", "operator"),
-            ("op02", "EMP-102", "Demo Operator 02", "operator"),
-            ("op03", "EMP-103", "Demo Operator 03", "operator"),
-            ("op04", "EMP-104", "Demo Operator 04", "operator"),
-            ("op05", "EMP-105", "Demo Operator 05", "operator"),
-            ("op06", "EMP-106", "Demo Operator 06", "operator"),
-            ("op07", "EMP-107", "Demo Operator 07", "operator"),
-            ("op08", "EMP-108", "Demo Operator 08", "operator"),
-            ("op09", "EMP-109", "Demo Operator 09", "operator"),
-            ("op10", "EMP-110", "Demo Operator 10", "operator"),
-            ("op11", "EMP-111", "Demo Operator 11", "operator"),
-            ("op12", "EMP-112", "Demo Operator 12", "operator"),
-            ("op13", "EMP-113", "Demo Operator 13", "operator"),
-            ("op14", "EMP-114", "Demo Operator 14", "operator"),
-            ("sup01", "SUP-201", "Demo Supervisor 01", "supervisor"),
-            ("sup02", "SUP-202", "Demo Supervisor 02", "supervisor"),
-            ("mgr01", "MGR-301", "Demo Manager 01", "manager"),
-            ("head01", "PHD-401", "Demo Plant Head 01", "plant_head"),
-            ("owner01", "OWN-501", "Demo Owner 01", "owner"),
+            ("op01", "EMP-101", "Rajesh Patil", "operator"),
+            ("op02", "EMP-102", "Suresh Kulkarni", "operator"),
+            ("op03", "EMP-103", "Ganesh Shinde", "operator"),
+            ("op04", "EMP-104", "Ramesh Jadhav", "operator"),
+            ("op05", "EMP-105", "Deepak More", "operator"),
+            ("op06", "EMP-106", "Nitin Pawar", "operator"),
+            ("op07", "EMP-107", "Santosh Chavan", "operator"),
+            ("op08", "EMP-108", "Amol Kadam", "operator"),
+            ("op09", "EMP-109", "Sachin Mane", "operator"),
+            ("op10", "EMP-110", "Vikas Bhosale", "operator"),
+            ("op11", "EMP-111", "Kiran Gaikwad", "operator"),
+            ("op12", "EMP-112", "Manoj Salunkhe", "operator"),
+            ("op13", "EMP-113", "Pravin Deshpande", "operator"),
+            ("op14", "EMP-114", "Tushar Nikam", "operator"),
+            ("sup01", "SUP-201", "Vikram Deshmukh", "supervisor"),
+            ("sup02", "SUP-202", "Anjali Joshi", "supervisor"),
+            ("mgr01", "MGR-301", "Sanjay Deshmukh", "manager"),
+            ("head01", "PHD-401", "Mahesh Kulkarni", "plant_head"),
+            ("owner01", "OWN-501", "Arvind Sawant", "owner"),
         ]
-        default_pw_hash = hash_password("demo123")
+        default_pw_hash = hash_password(load_initial_password())
         for username, emp_code, full_name, role_key in staff_users:
             cursor.execute(
                 """
@@ -75,20 +91,20 @@ def run_seed() -> None:
                 (username, emp_code, full_name, role_map[role_key], default_pw_hash),
             )
 
-        # Demo fleet: 8 CNC + 2 VMC (generic names, no real machine models)
-        demo_machines = [
-            ("CNC-1", "CNC Turning Centre 1", "CNC"),
-            ("CNC-2", "CNC Turning Centre 2", "CNC"),
-            ("CNC-3", "CNC Turning Centre 3", "CNC"),
-            ("CNC-4", "CNC Turning Centre 4", "CNC"),
-            ("CNC-5", "CNC Turning Centre 5", "CNC"),
-            ("CNC-6", "CNC Turning Centre 6", "CNC"),
-            ("CNC-7", "CNC Turning Centre 7", "CNC"),
-            ("CNC-8", "CNC Turning Centre 8", "CNC"),
-            ("VMC-1", "Vertical Machining Centre 1", "VMC"),
-            ("VMC-2", "Vertical Machining Centre 2", "VMC"),
+        # Machine fleet: 8 CNC + 2 VMC
+        plant_machines = [
+            ("CNC-1", "ACE Micromatic J300LM (Jobber Elite) — CNC-1", "CNC"),
+            ("CNC-2", "ACE Micromatic J300LM (Jobber Elite) — CNC-2", "CNC"),
+            ("CNC-3", "ACE Micromatic J300LM (Jobber Elite) — CNC-3", "CNC"),
+            ("CNC-4", "ACE Micromatic J300LM (Jobber Elite) — CNC-4", "CNC"),
+            ("CNC-5", "Jaewoo ART-350 — CNC-5", "CNC"),
+            ("CNC-6", "Jaewoo ART-350 — CNC-6", "CNC"),
+            ("CNC-7", "ACE Micromatic J400LM (Jobber Elite) — CNC-7", "CNC"),
+            ("CNC-8", "ACE Micromatic J400LM (Jobber Elite) — CNC-8", "CNC"),
+            ("VMC-1", "Jaewoo ARV-800 — VMC-1", "VMC"),
+            ("VMC-2", "ACE Micromatic Challenger+ — VMC-2", "VMC"),
         ]
-        for code, name, mtype in demo_machines:
+        for code, name, mtype in plant_machines:
             cursor.execute(
                 "INSERT INTO machines (machine_code, machine_name, machine_type, is_active, is_demo) VALUES (%s, %s, %s, 1, 0)",
                 (code, name, mtype),
@@ -175,13 +191,13 @@ def run_seed() -> None:
         cursor.execute(
             """
             INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
-            VALUES ('system_settings', 1, 'PLANT_SETUP_INITIALIZED', %s, NULL, %s, 'Initialized demo fleet (8 CNC + 2 VMC), 9 components, and standard Job+Operation cycle times.')
+            VALUES ('system_settings', 1, 'PLANT_SETUP_INITIALIZED', %s, NULL, %s, 'Initialized machine fleet (8 CNC + 2 VMC), 9 components, and standard Job+Operation cycle times.')
             """,
             (user_map["owner01"], json.dumps({"machines": 10, "jobs": 9, "standards": 22, "operators": 14, "supervisors": 2, "managers": 1})),
         )
         conn.commit()
         cursor.close()
-        print("Demo plant initialization seed completed successfully.")
+        print("Plant setup completed. Every account must change the initial password at first sign-in.")
 
 
 if __name__ == "__main__":
