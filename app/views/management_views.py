@@ -5,6 +5,7 @@ import streamlit as st
 from app.auth import hash_password, require_roles
 from app.calculations import aggregate_metrics
 from app.db import db_connection
+from app.views.ai_report_view import render_ai_reports
 from app.queries import (
     create_shift_allocation,
     fetch_audit_logs,
@@ -215,6 +216,9 @@ def render_management_workspace(page: str) -> None:
                     type="primary",
                 )
             st.dataframe(export_df, use_container_width=True, hide_index=True)
+
+    elif page == "AI Reports":
+        render_ai_reports(user)
 
     elif page == "Review Corrections":
         require_roles(("supervisor",))

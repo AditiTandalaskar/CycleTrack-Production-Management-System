@@ -4,7 +4,7 @@ A shop-floor production logging and analytics system for a small CNC/VMC machini
 
 > **Portfolio demo.** The plant ("Demo Precision Machining Co.") is fictional and every record is synthetic. The design is inspired by my manufacturing R&D internship, but **no real company, employee, machine or production data is used.**
 
-**Stack:** Python · Streamlit · MySQL 8 · pandas · Plotly · bcrypt
+**Stack:** Python · Streamlit · MySQL 8 · pandas · Plotly · bcrypt · Gemini API
 
 ## What it does
 
@@ -37,6 +37,17 @@ Every shift entry is checked before it is saved (`app/validation.py`):
 
 Supervisors see flagged entries at the top of **Review Corrections**. Flags are also in the CSV export.
 
+## AI reports: how the AI is kept honest
+
+Supervisors, managers, plant head and owner can generate a **daily report** or a **monthly comparison** (page: *AI Reports*). `app/ai_reports.py` follows one rule: **the code computes every number; the AI only explains.**
+
+1. Python builds a JSON snapshot of computed metrics (totals, efficiency, rejects, downtime by reason, by shift/machine/part, month-on-month deltas).
+2. Gemini receives only that snapshot, with "use only these numbers" instructions and a fixed response schema.
+3. A **number check** scans the AI text and lists any figure not found in the snapshot.
+4. Reports are cached by a signature of the snapshot, so unchanged data never costs a second API call.
+
+Set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env`. Without a key the rest of the app works normally. Existing databases need `sql/005_add_ai_reports.sql`.
+
 ## Running the tests
 
 ```bash
@@ -44,7 +55,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They need no database.
+The tests cover the target formula, aggregate maths (summed counts vs. averaged percentages) and every validation rule. They need no database and no API key (Gemini is replaced by a fake client).
 
 ## Project history
 
@@ -55,7 +66,7 @@ The tests cover the target formula, aggregate maths (summed counts vs. averaged 
 
 - [x] Remove all real company data; fictional demo plant
 - [x] Data-quality validation rules + automated tests
-- [ ] AI shift/month summaries grounded in computed numbers (Gemini, server-side key)
+- [x] AI daily/monthly reports grounded in computed numbers (Gemini, key kept in `.env`)
 - [ ] One year of synthetic production data with planted anomalies
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Next-month output forecast with a backtested baseline
