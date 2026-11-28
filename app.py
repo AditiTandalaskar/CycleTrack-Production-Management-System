@@ -43,6 +43,7 @@ with st.sidebar:
             "Machine Performance",
             "Job & Operation Analysis",
             "Downtime Analysis",
+            "AI Reports",
             "All Records",
         ]
     elif user["role"] in ("manager", "plant_head"):
@@ -51,6 +52,7 @@ with st.sidebar:
             "Machine Performance",
             "Job & Operation Analysis",
             "Downtime Analysis",
+            "AI Reports",
             "All Records & CSV Report",
         ]
     else:
@@ -60,6 +62,7 @@ with st.sidebar:
             "Machine Performance",
             "Job & Operation Analysis",
             "Downtime Analysis",
+            "AI Reports",
             "All Records & CSV Report",
             "Split-Shift Hours",
             "Plant Setup & Audit",
