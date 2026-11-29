@@ -11,19 +11,13 @@ st.set_page_config(
     layout="wide",
 )
 
-if "dark_mode" not in st.session_state:
-    st.session_state["dark_mode"] = False
-
-apply_theme_css(st.session_state["dark_mode"])
+apply_theme_css()
 
 user = st.session_state.get("current_user")
 
 with st.sidebar:
     st.markdown(f"### {APP_NAME}")
-    dark_toggle = st.toggle("Dark Navy Theme", value=st.session_state["dark_mode"])
-    if dark_toggle != st.session_state["dark_mode"]:
-        st.session_state["dark_mode"] = dark_toggle
-        st.rerun()
+    st.caption("Light/dark theme: ⋮ menu (top right) → Settings")
 
 if not user:
     render_login_page()
