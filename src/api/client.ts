@@ -63,7 +63,7 @@ export async function downloadCsvReport(queryParams: URLSearchParams): Promise<v
   link.href = url;
   const disposition = response.headers.get('Content-Disposition');
   const match = disposition?.match(/filename="([^"]+)"/);
-  link.download = match?.[1] ?? 'aavishkar_production_report.csv';
+  link.download = match?.[1] ?? 'cycletrack_production_report.csv';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

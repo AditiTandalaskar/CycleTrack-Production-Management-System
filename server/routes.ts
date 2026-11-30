@@ -1433,7 +1433,7 @@ export function createApiRouter(): Router {
         lines.push(line.map(escapeCsvCell).join(','));
       }
 
-      const filename = `aavishkar_production_report_${new Date().toISOString().slice(0, 10)}.csv`;
+      const filename = `cycletrack_production_report_${new Date().toISOString().slice(0, 10)}.csv`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.send(lines.join('\r\n'));
