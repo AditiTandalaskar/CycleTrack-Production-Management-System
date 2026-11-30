@@ -5,6 +5,7 @@ import {
   createSessionToken,
   hashPassword,
   requireRoles,
+  validateNewPassword,
   verifyPassword,
   type AuthenticatedRequest,
   type AuthUser,
@@ -81,7 +82,8 @@ async function getAuthUserById(id: number): Promise<AuthUser | undefined> {
   const db = getDb();
   const row = await db
     .prepare(
-      `SELECT u.id, u.username, u.employee_code, u.full_name, r.role_key AS role, u.is_active
+      `SELECT u.id, u.username, u.employee_code, u.full_name, r.role_key AS role, u.is_active,
+              u.must_change_password
        FROM users u
        JOIN roles r ON r.id = u.role_id
        WHERE u.id = ?`
@@ -363,7 +365,25 @@ export function createApiRouter(): Router {
         )
       );
   }
-  const requireAuth = createAuthMiddleware(getAuthUserById);
+  const checkSession = createAuthMiddleware(getAuthUserById);
+  // Until a user replaces their starting password, the only things they can do
+  // are see who they are and change the password.
+  const PASSWORD_CHANGE_ALLOWED = new Set(['/auth/me', '/auth/change-password']);
+  const requireAuth = (req: AuthenticatedRequest, res: Response, next: NextFunction) =>
+    checkSession(req, res, (err?: unknown) => {
+      if (err) {
+        next(err);
+        return;
+      }
+      if (req.user?.must_change_password && !PASSWORD_CHANGE_ALLOWED.has(req.path)) {
+        res.status(403).json({
+          error: 'Please change your starting password before continuing.',
+          code: 'PASSWORD_CHANGE_REQUIRED',
+        });
+        return;
+      }
+      next();
+    });
 
   router.post('/auth/login', async (req, res: Response) => {
     const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
@@ -378,7 +398,7 @@ export function createApiRouter(): Router {
     const row = await db
       .prepare(
         `SELECT u.id, u.username, u.employee_code, u.full_name, r.role_key AS role,
-                u.password_hash, u.is_active
+                u.password_hash, u.is_active, u.must_change_password
          FROM users u
          JOIN roles r ON r.id = u.role_id
          WHERE LOWER(u.username) = ?`
@@ -401,6 +421,7 @@ export function createApiRouter(): Router {
       full_name: row.full_name,
       role: row.role,
       is_active: row.is_active,
+      must_change_password: row.must_change_password,
     };
     const token = createSessionToken(user);
     res.json({ token, user });
@@ -408,6 +429,50 @@ export function createApiRouter(): Router {
 
   router.get('/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     res.json({ user: req.user });
+  });
+
+  router.post('/auth/change-password', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const current = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+    const next = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+    const confirm = typeof req.body?.confirm_password === 'string' ? req.body.confirm_password : '';
+
+    if (!current || !next || !confirm) {
+      res.status(400).json({ error: 'Please fill in all three password fields.' });
+      return;
+    }
+    if (next !== confirm) {
+      res.status(400).json({ error: 'The new password and the confirmation do not match.' });
+      return;
+    }
+    if (next === current) {
+      res.status(400).json({ error: 'The new password must be different from the current one.' });
+      return;
+    }
+    const policyError = validateNewPassword(next);
+    if (policyError) {
+      res.status(400).json({ error: policyError });
+      return;
+    }
+
+    const db = getDb();
+    const row = (await db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user!.id)) as
+      | { password_hash: string }
+      | undefined;
+    if (!row || !verifyPassword(current, row.password_hash)) {
+      res.status(400).json({ error: 'The current password is not correct.' });
+      return;
+    }
+
+    await db
+      .prepare('UPDATE users SET password_hash = ?, must_change_password = 0, password_changed_at = NOW() WHERE id = ?')
+      .run(hashPassword(next), req.user!.id);
+    await db.prepare(
+      `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+       VALUES ('user', ?, 'PASSWORD_CHANGED', ?, NULL, NULL, 'User changed their own password.')`
+    ).run(req.user!.id, req.user!.id);
+
+    const user = await getAuthUserById(req.user!.id);
+    res.json({ message: 'Password changed.', user, token: createSessionToken(user!) });
   });
 
   // Master metadata & settings needed for forms and filters
@@ -1645,7 +1710,7 @@ export function createApiRouter(): Router {
       const users = await db
         .prepare(
           `SELECT u.id, u.username, u.employee_code, u.full_name, u.role_id, r.role_key AS role,
-                  r.display_name AS role_display, u.is_active, u.created_at
+                  r.display_name AS role_display, u.is_active, u.created_at, u.must_change_password
            FROM users u
            JOIN roles r ON r.id = u.role_id
            ORDER BY r.id ASC, u.employee_code ASC`
@@ -2002,8 +2067,13 @@ export function createApiRouter(): Router {
       const role_key = req.body?.role_key as RoleName;
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
-      if (!username || !employee_code || !full_name || password.length < 6) {
-        res.status(400).json({ error: 'Username, employee code, full name, and password (6+ chars) are required.' });
+      if (!username || !employee_code || !full_name || !password) {
+        res.status(400).json({ error: 'Username, employee code, full name and a starting password are required.' });
+        return;
+      }
+      const policyError = validateNewPassword(password);
+      if (policyError) {
+        res.status(400).json({ error: policyError });
         return;
       }
 
@@ -2017,15 +2087,16 @@ export function createApiRouter(): Router {
       try {
         const result = await db
           .prepare(
-            `INSERT INTO users (username, employee_code, full_name, role_id, password_hash, is_active, is_demo)
-             VALUES (?, ?, ?, ?, ?, 1, 0)`
+            `INSERT INTO users (username, employee_code, full_name, role_id, password_hash, is_active, is_demo,
+                                must_change_password)
+             VALUES (?, ?, ?, ?, ?, 1, 0, 1)`
           )
           .run(username, employee_code, full_name, role.id, hashPassword(password));
         await db.prepare(
           `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
            VALUES ('user', ?, 'USER_CREATED', ?, NULL, ?, 'Owner created user account.')`
         ).run(Number(result.lastInsertRowid), req.user!.id, JSON.stringify({ username, employee_code, full_name, role_key }));
-        res.status(201).json({ message: 'User account created.' });
+        res.status(201).json({ message: 'User account created. They must change the starting password at first sign-in.' });
       } catch {
         res.status(409).json({ error: 'Username or employee code already exists.' });
       }
@@ -2050,6 +2121,38 @@ export function createApiRouter(): Router {
          VALUES ('user', ?, 'USER_STATUS_UPDATED', ?, NULL, ?, 'Owner toggled user active status.')`
       ).run(id, req.user!.id, JSON.stringify({ is_active }));
       res.json({ message: 'User account updated.' });
+    }
+  );
+
+  router.post(
+    '/owner/users/:id/reset-password',
+    requireAuth,
+    requireRoles('owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = Number(req.params.id);
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const policyError = validateNewPassword(password);
+      if (policyError) {
+        res.status(400).json({ error: policyError });
+        return;
+      }
+      if (id === req.user!.id) {
+        res.status(400).json({ error: 'Use "Change Password" at the top of the screen for your own account.' });
+        return;
+      }
+      const db = getDb();
+      const result = await db
+        .prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?')
+        .run(hashPassword(password), id);
+      if (!result.changes) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      await db.prepare(
+        `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+         VALUES ('user', ?, 'PASSWORD_RESET', ?, NULL, NULL, 'Owner set a new starting password.')`
+      ).run(id, req.user!.id);
+      res.json({ message: 'Starting password set. The user must change it at their next sign-in.' });
     }
   );
 

@@ -32,6 +32,7 @@ interface OwnerOverviewPayload {
     role_display: string;
     is_active: number;
     created_at: string;
+    must_change_password: number;
   }>;
   audit_logs: AuditLogEntry[];
   supervisor_summary: SupervisorPermissionSummary[];
@@ -51,6 +52,8 @@ interface OwnerConsoleProps {
 export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
   const [data, setData] = useState<OwnerOverviewPayload | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [resetUserId, setResetUserId] = useState<number | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
   const [permStatusFilter, setPermStatusFilter] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'COMPLETED' | 'REJECTED'>('ALL');
 
   // Settings form
@@ -253,6 +256,26 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
     }
   }
 
+  async function handleResetPassword(e: FormEvent, userId: number, fullName: string) {
+    e.preventDefault();
+    setMessage(null);
+    try {
+      await apiRequest(`/api/owner/users/${userId}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({ password: resetPassword }),
+      });
+      setResetUserId(null);
+      setResetPassword('');
+      setMessage({
+        type: 'success',
+        text: `New starting password set for ${fullName}. Share it privately; they must change it at their next sign-in.`,
+      });
+      await loadOwnerData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Unable to set the password.' });
+    }
+  }
+
   async function handleCreateUser(e: FormEvent) {
     e.preventDefault();
     setMessage(null);
@@ -271,7 +294,7 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
       setNewEmpCode('');
       setNewFullName('');
       setNewPassword('');
-      setMessage({ type: 'success', text: 'User account created with hashed password.' });
+      setMessage({ type: 'success', text: 'User account created. They must change the starting password at first sign-in.' });
       await loadOwnerData();
     } catch (err) {
       setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Unable to create user.' });
@@ -1045,11 +1068,11 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Initial Password (min 6 chars)</label>
+              <label className="block text-xs font-medium mb-1">Starting Password (8+ characters, letters and numbers)</label>
               <input
                 type="password"
                 required
-                minLength={6}
+                minLength={8}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-sm"
@@ -1075,6 +1098,7 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
                     <th className="py-2.5 px-3">Username</th>
                     <th className="py-2.5 px-3">Role</th>
                     <th className="py-2.5 px-3">Created</th>
+                    <th className="py-2.5 px-3">Password</th>
                     <th className="py-2.5 px-4 text-right">Status</th>
                   </tr>
                 </thead>
@@ -1089,6 +1113,59 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
                       <td className="py-2 px-3 text-xs">{u.role_display}</td>
                       <td className="py-2 px-3 font-mono text-xs text-[#556F8C] dark:text-[#9FB8D6]">
                         {String(u.created_at).slice(0, 10)}
+                      </td>
+                      <td className="py-2 px-3 text-xs">
+                        {resetUserId === u.id ? (
+                          <form onSubmit={(e) => handleResetPassword(e, u.id, u.full_name)} className="flex items-center gap-1.5">
+                            <input
+                              type="password"
+                              required
+                              minLength={8}
+                              autoFocus
+                              value={resetPassword}
+                              onChange={(e) => setResetPassword(e.target.value)}
+                              placeholder="New starting password"
+                              aria-label={`New starting password for ${u.full_name}`}
+                              className="w-40 px-2 py-1 rounded-md border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+                            />
+                            <button type="submit" className="px-2 py-1 rounded-md bg-[#0284C7] text-white font-semibold">
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResetUserId(null);
+                                setResetPassword('');
+                              }}
+                              className="px-2 py-1 rounded-md border border-[#DCE7F3] dark:border-[#1E3A5F]"
+                            >
+                              Cancel
+                            </button>
+                          </form>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            {u.must_change_password ? (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 font-medium">
+                                Starting password
+                              </span>
+                            ) : (
+                              <span className="text-[#556F8C] dark:text-[#9FB8D6]">Own password set</span>
+                            )}
+                            {u.role !== 'owner' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetUserId(u.id);
+                                  setResetPassword('');
+                                }}
+                                className="font-semibold text-[#0284C7] dark:text-[#38BDF8] hover:underline"
+                                title="Set a new starting password (for a forgotten password)"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 px-4 text-right">
                         <button

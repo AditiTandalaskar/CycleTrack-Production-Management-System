@@ -10,6 +10,7 @@ import {
   FileText,
   History,
   Layers,
+  KeyRound,
   LogOut,
   Menu,
   Moon,
@@ -23,6 +24,7 @@ import {
 import { apiRequest, setAuthToken } from './api/client.ts';
 import type { AuthUser, MetaPayload } from './types.ts';
 import { LoginView } from './components/LoginView.tsx';
+import { ChangePasswordView } from './components/ChangePasswordView.tsx';
 import { OperatorWorkspace, type OperatorTab } from './components/OperatorWorkspace.tsx';
 import { ManagementDashboard, type ManagementTab } from './components/ManagementDashboard.tsx';
 import { SupervisorConsole } from './components/SupervisorConsole.tsx';
@@ -58,6 +60,7 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<NavKey>('op:overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [metaError, setMetaError] = useState('');
+  const [showPasswordDialog, setShowPasswordDialog] = useState(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -87,7 +90,18 @@ export default function App() {
     } else {
       setActiveNav('mgmt:overview');
     }
-    loadMeta();
+    if (!loggedInUser.must_change_password) {
+      loadMeta();
+    }
+  }
+
+  function handlePasswordChanged(updatedUser: AuthUser) {
+    const wasRequired = Boolean(user?.must_change_password);
+    setUser(updatedUser);
+    setShowPasswordDialog(false);
+    if (wasRequired) {
+      loadMeta();
+    }
   }
 
   function handleSignOut() {
@@ -95,6 +109,20 @@ export default function App() {
     setUser(null);
     setMeta(null);
     setMobileMenuOpen(false);
+    setShowPasswordDialog(false);
+  }
+
+  if (user && user.must_change_password) {
+    return (
+      <ChangePasswordView
+        user={user}
+        mode="required"
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        onDone={handlePasswordChanged}
+        onSignOut={handleSignOut}
+      />
+    );
   }
 
   if (!user) {
@@ -284,6 +312,15 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setShowPasswordDialog(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DCE7F3] dark:border-[#1E3A5F] hover:bg-[#F4F8FC] dark:hover:bg-[#13294B] whitespace-nowrap shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Change Password</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleSignOut}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#DCE7F3] dark:border-[#1E3A5F] hover:bg-[#F4F8FC] dark:hover:bg-[#13294B] whitespace-nowrap shrink-0"
             >
@@ -292,6 +329,16 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {showPasswordDialog && (
+          <ChangePasswordView
+            user={user}
+            mode="voluntary"
+            darkMode={darkMode}
+            onDone={handlePasswordChanged}
+            onCancel={() => setShowPasswordDialog(false)}
+          />
+        )}
 
         <main className="flex-1 p-6 max-w-[1440px] w-full mx-auto">
           {metaError && (
