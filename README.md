@@ -19,7 +19,7 @@ Key rules built into the system:
 - **CNC → VMC routing is enforced:** an operation belongs to a machine type, so a VMC operation cannot be logged on a CNC machine.
 - **Duplicate entries are blocked** by a unique key on (date, shift, machine, part, operation, operator).
 - **Every change is audited** with before/after JSON snapshots.
-- **Forgotten passwords** are handled inside the plant, no email needed: an operator's request goes to a supervisor, other staff go to the owner, and the owner sees a log of every reset.
+- **Forgotten passwords** are handled inside the plant, no email needed: an operator's request goes to a supervisor, other staff go to the owner, and the owner sees a log of every reset. If the owner forgets their own password, a recovery script is run on the server computer (see below).
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
 - **The AI only explains numbers the code has computed.** Daily and monthly Gemini reports are built from a JSON snapshot of verified metrics and cached so unchanged data never costs a second API call.
 
@@ -48,6 +48,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [ ] Data-quality rules on every shift entry (impossible counts rejected, unusual ones flagged for review)
 - [x] First-sign-in password change for every account
 - [x] Forgot-password requests: supervisors reset operators, the owner resets other staff, the owner sees every decision
+- [x] Owner password recovery script (run on the server computer only)
 - [ ] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
@@ -103,6 +104,15 @@ npm run dev
 ```
 
 Open **http://localhost:3000** in your browser. Stop the app with **Ctrl + C**.
+
+### If the Plant Owner forgets their password
+Nobody can reset the owner from the web page, on purpose. On the computer that runs CycleTrack, open PowerShell in the project folder and run:
+
+```powershell
+npm run reset-owner-password
+```
+
+Type a new starting password twice (it is not shown on screen). The owner signs in with it and is asked to choose their own password. The reset is written to the audit log as `OWNER_PASSWORD_RECOVERED`. Only someone with access to that computer and its `.env` file can do this, which is the security boundary.
 
 ---
 

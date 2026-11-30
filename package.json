@@ -7,7 +7,8 @@
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "tsx server.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "reset-owner-password": "tsx scripts/reset-owner-password.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
