@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import {
   BarChart3,
   CheckSquare,
+  AlertTriangle,
   ClipboardList,
   Clock,
   Cpu,
@@ -28,6 +29,7 @@ import { ChangePasswordView } from './components/ChangePasswordView.tsx';
 import { OperatorWorkspace, type OperatorTab } from './components/OperatorWorkspace.tsx';
 import { ManagementDashboard, type ManagementTab } from './components/ManagementDashboard.tsx';
 import { SupervisorConsole } from './components/SupervisorConsole.tsx';
+import { EntriesToCheckView } from './components/EntriesToCheckView.tsx';
 import { AdminConsole, type OwnerTab } from './components/AdminConsole.tsx';
 import { ReportsInsightsView } from './components/ReportsInsightsView.tsx';
 import { PasswordResetRequestsView } from './components/PasswordResetRequestsView.tsx';
@@ -39,6 +41,7 @@ type NavKey =
   | 'sup:corrections'
   | 'sup:allocations'
   | 'sup:password-resets'
+  | 'review:entries'
   | 'owner:password-requests'
   | `owner:${OwnerTab}`;
 
@@ -67,6 +70,7 @@ export default function App() {
   const [metaError, setMetaError] = useState('');
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
   const [pendingResets, setPendingResets] = useState(0);
+  const [entriesToCheck, setEntriesToCheck] = useState(0);
 
   async function loadPendingResets() {
     try {
@@ -81,13 +85,27 @@ export default function App() {
     user && !user.must_change_password && (user.role === 'supervisor' || user.role === 'owner')
   );
 
+  async function loadEntriesToCheck() {
+    try {
+      const res = await apiRequest<{ pending: unknown[] }>('/api/review-queue');
+      setEntriesToCheck(res.pending.length);
+    } catch {
+      // The badge is a convenience; ignore failures.
+    }
+  }
+
   useEffect(() => {
     if (!canHandleResets) {
       setPendingResets(0);
+      setEntriesToCheck(0);
       return;
     }
-    loadPendingResets();
-    const timer = window.setInterval(loadPendingResets, 60_000);
+    const refreshBadges = () => {
+      loadPendingResets();
+      loadEntriesToCheck();
+    };
+    refreshBadges();
+    const timer = window.setInterval(refreshBadges, 60_000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canHandleResets, user?.id]);
@@ -176,6 +194,7 @@ export default function App() {
       : user.role === 'supervisor'
         ? [
             { key: 'sup:corrections', label: 'Review Corrections', icon: CheckSquare },
+            { key: 'review:entries', label: 'Entries to Check', icon: AlertTriangle, badge: entriesToCheck },
             { key: 'sup:allocations', label: 'Split-Shift Hours', icon: Split },
             { key: 'sup:password-resets', label: 'Password Requests', icon: KeyRound, badge: pendingResets },
             { key: 'reports:insights', label: 'Reports & AI Insights', icon: FileText },
@@ -200,6 +219,7 @@ export default function App() {
               { key: 'owner:permissions', label: 'Supervisor Permissions', icon: ShieldCheck },
               { key: 'owner:audit', label: 'Activity & Audit Trail', icon: History },
               { key: 'owner:password-requests', label: 'Password Requests', icon: KeyRound, badge: pendingResets },
+              { key: 'review:entries', label: 'Entries to Check', icon: AlertTriangle, badge: entriesToCheck },
               { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
               { key: 'mgmt:jobs', label: 'Job & Operations', icon: Layers },
               { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
@@ -429,6 +449,10 @@ export default function App() {
 
               {user.role === 'supervisor' && activeNav === 'sup:password-resets' && (
                 <PasswordResetRequestsView viewer="supervisor" onChanged={loadPendingResets} />
+              )}
+
+              {(user.role === 'supervisor' || user.role === 'owner') && activeNav === 'review:entries' && (
+                <EntriesToCheckView onChanged={loadEntriesToCheck} />
               )}
 
               {user.role === 'owner' && activeNav === 'owner:password-requests' && (

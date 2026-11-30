@@ -127,6 +127,9 @@ CREATE TABLE IF NOT EXISTS production_records (
   total_downtime_minutes DECIMAL(8,2) NOT NULL DEFAULT 0.00,
   notes TEXT NULL,
   review_flags VARCHAR(255) NULL,
+  flags_reviewed_by INT NULL,
+  flags_reviewed_at DATETIME NULL,
+  flags_review_note VARCHAR(255) NULL,
   is_demo TINYINT(1) NOT NULL DEFAULT 0,
   correction_request_used TINYINT(1) NOT NULL DEFAULT 0,
   edit_window_open TINYINT(1) NOT NULL DEFAULT 0,
@@ -143,7 +146,8 @@ CREATE TABLE IF NOT EXISTS production_records (
   CONSTRAINT fk_rec_machine FOREIGN KEY (machine_id) REFERENCES machines(id),
   CONSTRAINT fk_rec_job FOREIGN KEY (job_id) REFERENCES jobs(id),
   CONSTRAINT fk_rec_op FOREIGN KEY (operation_id) REFERENCES operations(id),
-  CONSTRAINT fk_rec_operator FOREIGN KEY (operator_id) REFERENCES users(id)
+  CONSTRAINT fk_rec_operator FOREIGN KEY (operator_id) REFERENCES users(id),
+  CONSTRAINT fk_rec_flags_reviewer FOREIGN KEY (flags_reviewed_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS downtime_events (

@@ -162,6 +162,11 @@ export interface ProductionRecord {
   hourly_target_rate: number | null;
   total_downtime_minutes: number;
   notes: string;
+  review_flags: string | null;
+  review_flag_list: Array<{ code: string; label: string }>;
+  flags_reviewed_at: string | null;
+  flags_review_note: string | null;
+  flags_reviewed_by_name?: string | null;
   correction_request_used: number;
   edit_window_open: number;
   is_locked: number;
