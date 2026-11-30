@@ -1,7 +1,5 @@
-streamlit>=1.39.0
+# Python is only used for the one-time setup script (sql/003_seed_plant_setup.py)
+# and, later, the synthetic data generator. The app itself runs on Node.js.
 mysql-connector-python>=9.0.0
 bcrypt>=4.2.0
 python-dotenv>=1.0.1
-pandas>=2.2.0
-plotly>=5.24.0
-google-genai>=1.0.0

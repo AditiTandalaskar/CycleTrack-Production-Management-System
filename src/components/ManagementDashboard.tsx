@@ -1,0 +1,920 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Download, Search, Edit3, ChevronDown, ChevronRight, FileText } from 'lucide-react';
+import { apiRequest, downloadCsvReport } from '../api/client.ts';
+import type {
+  AuthUser,
+  DashboardPayload,
+  MetaPayload,
+  ProductionRecord,
+} from '../types.ts';
+import { formatMinutesAsHoursAndMins } from '../utils/calculations.ts';
+import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx';
+
+export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'records';
+
+interface ManagementDashboardProps {
+  user: AuthUser;
+  meta: MetaPayload;
+  activeTab: ManagementTab;
+  onOpenReports?: () => void;
+}
+
+export function ManagementDashboard({
+  user,
+  meta,
+  activeTab,
+  onOpenReports,
+}: ManagementDashboardProps) {
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [shiftCode, setShiftCode] = useState<'ALL' | 'DAY' | 'NIGHT'>('ALL');
+  const [machineId, setMachineId] = useState('ALL');
+  const [jobId, setJobId] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
+  const [records, setRecords] = useState<ProductionRecord[]>([]);
+  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  // Admin Edit Modal
+  const [adminEditRecord, setAdminEditRecord] = useState<ProductionRecord | null>(null);
+  const [adminGood, setAdminGood] = useState('');
+  const [adminRejected, setAdminRejected] = useState('');
+  const [adminCycle, setAdminCycle] = useState('');
+  const [adminNotes, setAdminNotes] = useState('');
+  const [adminReason, setAdminReason] = useState('');
+  const [savingAdminEdit, setSavingAdminEdit] = useState(false);
+  const [adminEditError, setAdminEditError] = useState('');
+
+  function buildFilterParams() {
+    const params = new URLSearchParams();
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+    if (shiftCode !== 'ALL') params.set('shift_code', shiftCode);
+    if (machineId !== 'ALL') params.set('machine_id', machineId);
+    if (jobId !== 'ALL') params.set('job_id', jobId);
+    if (searchQuery.trim()) params.set('search', searchQuery.trim());
+    return params;
+  }
+
+  async function loadDashboardAndRecords() {
+    setLoading(true);
+    setError('');
+    try {
+      const params = buildFilterParams();
+      const [dashRes, recRes] = await Promise.all([
+        apiRequest<DashboardPayload>(`/api/dashboard?${params.toString()}`),
+        apiRequest<{ records: ProductionRecord[] }>(`/api/records?${params.toString()}`),
+      ]);
+      setDashboard(dashRes);
+      setRecords(recRes.records);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load production analytics.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDashboardAndRecords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFrom, dateTo, shiftCode, machineId, jobId, searchQuery]);
+
+  async function handleExportCsv() {
+    setExporting(true);
+    try {
+      await downloadCsvReport(buildFilterParams());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to download CSV report.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function resetFilters() {
+    setDateFrom('');
+    setDateTo('');
+    setShiftCode('ALL');
+    setMachineId('ALL');
+    setJobId('ALL');
+    setSearchQuery('');
+  }
+
+  function openAdminEdit(r: ProductionRecord) {
+    setAdminEditRecord(r);
+    setAdminCycle(String(r.cycle_time_seconds));
+    setAdminGood(String(r.good_actual_qty));
+    setAdminRejected(String(r.rejected_qty));
+    setAdminNotes(r.notes ?? '');
+    setAdminReason('');
+    setAdminEditError('');
+  }
+
+  async function submitAdminEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!adminEditRecord) return;
+    setAdminEditError('');
+    setSavingAdminEdit(true);
+    try {
+      await apiRequest(`/api/records/${adminEditRecord.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          cycle_time_seconds: Number(adminCycle),
+          good_actual_qty: Number(adminGood),
+          rejected_qty: Number(adminRejected),
+          notes: adminNotes.trim(),
+          stoppages: adminEditRecord.stoppages.map((s) => ({
+            reason_id: s.reason_id,
+            entered_value: s.entered_value,
+            entered_unit: s.entered_unit,
+            note: s.note ?? '',
+          })),
+          owner_edit_reason: adminReason.trim(),
+        }),
+      });
+      setAdminEditRecord(null);
+      await loadDashboardAndRecords();
+    } catch (err) {
+      setAdminEditError(err instanceof Error ? err.message : 'Failed to update record.');
+    } finally {
+      setSavingAdminEdit(false);
+    }
+  }
+
+  const summary = dashboard?.summary;
+
+  return (
+    <div className="space-y-6">
+      {/* Shared Filter Bar & On-Demand CSV Trigger */}
+      <div className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[#0B1F3A] dark:text-white">
+              {user.role === 'manager' || user.role === 'plant_head' || user.role === 'owner'
+                ? 'Plant Production Filters & On-Demand Report'
+                : 'Shop-Floor Production Filters'}
+            </h2>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6]">
+              Metrics aggregate summed raw counts across filtered Plant 1 shift records.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] text-xs font-medium hover:bg-[#F4F8FC] dark:hover:bg-[#13294B] whitespace-nowrap shrink-0"
+            >
+              Reset Filters
+            </button>
+            {onOpenReports && (
+              <button
+                type="button"
+                onClick={onOpenReports}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#0284C7] dark:border-[#38BDF8] text-[#0284C7] dark:text-[#38BDF8] hover:bg-[#F4F8FC] dark:hover:bg-[#13294B] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Reports & AI Insights</span>
+              </button>
+            )}
+            {(user.role === 'manager' || user.role === 'plant_head' || user.role === 'owner') && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={exporting}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#0EA5E9] dark:hover:bg-[#0284C7] text-white text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>{exporting ? 'Generating CSV...' : 'Download CSV Report'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div>
+            <label htmlFor="mgmt-from" className="block text-xs font-medium mb-1">
+              From Date
+            </label>
+            <input
+              id="mgmt-from"
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="mgmt-to" className="block text-xs font-medium mb-1">
+              To Date
+            </label>
+            <input
+              id="mgmt-to"
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            />
+          </div>
+          <div>
+            <label htmlFor="mgmt-shift" className="block text-xs font-medium mb-1">
+              Shift
+            </label>
+            <select
+              id="mgmt-shift"
+              value={shiftCode}
+              onChange={(e) => setShiftCode(e.target.value as 'ALL' | 'DAY' | 'NIGHT')}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            >
+              <option value="ALL">All Shifts</option>
+              <option value="DAY">Day (08:00–20:00)</option>
+              <option value="NIGHT">Night (20:00–08:00)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mgmt-machine" className="block text-xs font-medium mb-1">
+              Machine
+            </label>
+            <select
+              id="mgmt-machine"
+              value={machineId}
+              onChange={(e) => setMachineId(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            >
+              <option value="ALL">All Machines ({meta.machines.length})</option>
+              {meta.machines.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.machine_code} ({m.machine_type})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mgmt-job" className="block text-xs font-medium mb-1">
+              Job / Part
+            </label>
+            <select
+              id="mgmt-job"
+              value={jobId}
+              onChange={(e) => setJobId(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            >
+              <option value="ALL">All Jobs</option>
+              {meta.jobs.map((j) => (
+                <option key={j.id} value={j.id}>
+                  {j.job_code} — {j.part_name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mgmt-search" className="block text-xs font-medium mb-1">
+              Search
+            </label>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#556F8C] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                id="mgmt-search"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Operator, job, machine..."
+                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div role="alert" className="p-4 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-sm text-red-800 dark:text-red-200">
+          {error}
+        </div>
+      )}
+
+      {/* KPI Row (Aggregate across selected filters) */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+        <SummaryCard
+          label="Total Target"
+          value={summary ? `${summary.total_target.toLocaleString()} pcs` : '—'}
+          detail={`${summary?.record_count ?? 0} filtered records`}
+        />
+        <SummaryCard
+          label="Total Good Output"
+          value={summary ? `${summary.total_good_output.toLocaleString()} pcs` : '—'}
+          detail={`Total produced: ${summary?.total_produced.toLocaleString() ?? 0} pcs`}
+        />
+        <SummaryCard
+          label="Production Efficiency"
+          value={
+            summary?.overall_production_efficiency !== null && summary
+              ? `${summary.overall_production_efficiency}%`
+              : 'Unavailable'
+          }
+          detail="Summed good ÷ target"
+        />
+        <SummaryCard
+          label="Shortfall"
+          value={summary ? `${summary.total_shortfall.toLocaleString()} pcs` : '—'}
+          detail={
+            summary && summary.total_above_target > 0
+              ? `Above-target: +${summary.total_above_target.toLocaleString()} pcs`
+              : 'Sum of record shortfalls'
+          }
+        />
+        <SummaryCard
+          label="Reject Rate"
+          value={
+            summary?.overall_reject_rate !== null && summary
+              ? `${summary.overall_reject_rate}%`
+              : 'Unavailable'
+          }
+          detail={`${summary?.total_rejects.toLocaleString() ?? 0} rejected pcs`}
+        />
+        <SummaryCard
+          label="Total Downtime"
+          value={summary ? `${Math.round(summary.total_downtime_minutes)} min` : '—'}
+          detail={summary ? formatMinutesAsHoursAndMins(summary.total_downtime_minutes) : ''}
+        />
+      </div>
+
+      {/* VIEW 1: OVERVIEW & SHIFT SUMMARIES */}
+      {activeTab === 'overview' && dashboard && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <section className="lg:col-span-7 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                Daily Target vs. Good Actual Output
+              </h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5 mb-4">
+                Aggregated by production date across the filtered shifts and machines.
+              </p>
+              <DailyTargetVsGoodChart data={dashboard.daily_trend} />
+            </section>
+
+            <section className="lg:col-span-5 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                Downtime by Reported Reason
+              </h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5 mb-4">
+                Reported stoppage durations in minutes. Tracked separately from shift target without claiming exact part losses.
+              </p>
+              <DowntimeByReasonChart data={dashboard.downtime_by_reason} />
+            </section>
+          </div>
+
+          <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                Concise Shift Summary (By Date & Shift)
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                    <th className="py-2.5 px-4">Date & Shift</th>
+                    <th className="py-2.5 px-3 text-right">Machines</th>
+                    <th className="py-2.5 px-3 text-right">Operators</th>
+                    <th className="py-2.5 px-3 text-right">Target (pcs)</th>
+                    <th className="py-2.5 px-3 text-right">Good Output</th>
+                    <th className="py-2.5 px-3 text-right">Rejects</th>
+                    <th className="py-2.5 px-3 text-right">Shortfall</th>
+                    <th className="py-2.5 px-3 text-right">Production Efficiency</th>
+                    <th className="py-2.5 px-4 text-right">Downtime</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                  {dashboard.shift_breakdown.map((s) => (
+                    <tr key={`${s.production_date}_${s.shift_code}`} className="hover:bg-[#F4F8FC]/60 dark:hover:bg-[#102442]">
+                      <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">
+                        {s.production_date} · {s.shift_code}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.machines_active}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.operators_active}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.total_target.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                        {s.total_good_output.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.total_rejects}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.total_shortfall.toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {s.overall_production_efficiency !== null
+                          ? `${s.overall_production_efficiency}%`
+                          : 'Unavailable'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                        {Math.round(s.total_downtime_minutes)} min
+                      </td>
+                    </tr>
+                  ))}
+                  {dashboard.shift_breakdown.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                        No shift summaries available for the selected filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* VIEW 2: MACHINE PERFORMANCE (8 CNC + 2 VMC — PLANT 1) */}
+      {activeTab === 'machines' && dashboard && (
+        <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+            <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+              Machine Performance (8 CNC & 2 VMC — Plant 1)
+            </h3>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+              Aggregated across filtered records per configured Plant 1 machine.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                  <th className="py-2.5 px-4">Machine</th>
+                  <th className="py-2.5 px-3 text-right">Records</th>
+                  <th className="py-2.5 px-3 text-right">Target</th>
+                  <th className="py-2.5 px-3 text-right">Good Output</th>
+                  <th className="py-2.5 px-3 text-right">Rejects</th>
+                  <th className="py-2.5 px-3 text-right">Shortfall</th>
+                  <th className="py-2.5 px-3 text-right">Above Target</th>
+                  <th className="py-2.5 px-3 text-right">Reject Rate</th>
+                  <th className="py-2.5 px-3 text-right">Downtime</th>
+                  <th className="py-2.5 px-4 text-right">Production Efficiency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                {dashboard.machine_performance.map((m) => (
+                  <tr key={m.machine_id} className="hover:bg-[#F4F8FC]/60 dark:hover:bg-[#102442]">
+                    <td className="py-2.5 px-4">
+                      <div className="font-mono font-semibold text-xs text-[#0B1F3A] dark:text-white">
+                        {m.machine_code} · {m.machine_type}
+                      </div>
+                      <div className="text-xs text-[#556F8C] dark:text-[#9FB8D6]">
+                        {m.machine_name}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.record_count}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {m.total_target.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                      {m.total_good_output.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.total_rejects}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.total_shortfall}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {m.total_above_target > 0 ? `+${m.total_above_target}` : '0'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {m.overall_reject_rate !== null ? `${m.overall_reject_rate}%` : 'Unavailable'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      {Math.round(m.total_downtime_minutes)} min
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                      {m.overall_production_efficiency !== null
+                        ? `${m.overall_production_efficiency}%`
+                        : 'Unavailable'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* VIEW 3: JOB & OPERATION ANALYSIS */}
+      {activeTab === 'jobs' && dashboard && (
+        <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+            <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+              Job & Operation Analysis
+            </h3>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+              Component-wise performance broken down by operation number.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                  <th className="py-2.5 px-4">Job & Part Name</th>
+                  <th className="py-2.5 px-3">Operation</th>
+                  <th className="py-2.5 px-3 text-right">Records</th>
+                  <th className="py-2.5 px-3 text-right">Target</th>
+                  <th className="py-2.5 px-3 text-right">Good Output</th>
+                  <th className="py-2.5 px-3 text-right">Rejects</th>
+                  <th className="py-2.5 px-3 text-right">Reject Rate</th>
+                  <th className="py-2.5 px-3 text-right">Shortfall</th>
+                  <th className="py-2.5 px-4 text-right">Production Efficiency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                {dashboard.job_operation_analysis.map((row) => (
+                  <tr key={`${row.job_code}_${row.operation_code}`} className="hover:bg-[#F4F8FC]/60 dark:hover:bg-[#102442]">
+                    <td className="py-2.5 px-4">
+                      <div className="font-medium text-[#0B1F3A] dark:text-white">{row.part_name}</div>
+                      <div className="font-mono text-xs text-[#556F8C] dark:text-[#9FB8D6]">{row.job_code}</div>
+                    </td>
+                    <td className="py-2.5 px-3 text-xs">
+                      <span className="font-mono font-semibold">{row.operation_code}</span> · {row.operation_name}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.record_count}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.total_target.toLocaleString()}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                      {row.total_good_output.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.total_rejects}</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {row.overall_reject_rate !== null ? `${row.overall_reject_rate}%` : 'Unavailable'}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.total_shortfall}</td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                      {row.overall_production_efficiency !== null
+                        ? `${row.overall_production_efficiency}%`
+                        : 'Unavailable'}
+                    </td>
+                  </tr>
+                ))}
+                {dashboard.job_operation_analysis.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                      No job and operation records match the selected filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* VIEW 4: DOWNTIME ANALYSIS */}
+      {activeTab === 'downtime' && dashboard && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section className="lg:col-span-6 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6">
+            <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+              Downtime Duration by Reason
+            </h3>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5 mb-4">
+              Summed stoppage durations in minutes across the filtered records.
+            </p>
+            <DowntimeByReasonChart data={dashboard.downtime_by_reason} />
+          </section>
+
+          <section className="lg:col-span-6 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+                Downtime by Machine
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                    <th className="py-2.5 px-4">Machine</th>
+                    <th className="py-2.5 px-3 text-right">Records</th>
+                    <th className="py-2.5 px-4 text-right">Total Downtime</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                  {dashboard.machine_performance
+                    .slice()
+                    .sort((a, b) => b.total_downtime_minutes - a.total_downtime_minutes)
+                    .map((m) => (
+                      <tr key={m.machine_id}>
+                        <td className="py-2 px-4 font-mono text-xs">
+                          {m.machine_code} ({m.machine_type})
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">{m.record_count}</td>
+                        <td className="py-2 px-4 text-right font-mono tabular-nums font-semibold">
+                          {Math.round(m.total_downtime_minutes)} min
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* VIEW 5: ALL PRODUCTION RECORDS SEARCH & AUDIT */}
+      {activeTab === 'records' && (
+        <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152] flex items-center justify-between gap-4">
+            <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
+              All Production Records ({records.length})
+            </h3>
+            <span className="text-xs text-[#556F8C] dark:text-[#9FB8D6]">
+              Click any row to inspect stoppages and notes
+            </span>
+          </div>
+
+          {loading ? (
+            <div className="p-6 space-y-2">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-9 rounded bg-[#E7F0FA] dark:bg-[#13294B] animate-pulse" />
+              ))}
+            </div>
+          ) : records.length === 0 ? (
+            <div className="p-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+              No production records match your filters.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                    <th className="py-2.5 px-3 w-8" />
+                    <th className="py-2.5 px-3">Date & Shift</th>
+                    <th className="py-2.5 px-3">Machine</th>
+                    <th className="py-2.5 px-3">Operator</th>
+                    <th className="py-2.5 px-3">Job & Operation</th>
+                    <th className="py-2.5 px-3 text-right">Target</th>
+                    <th className="py-2.5 px-3 text-right">Good</th>
+                    <th className="py-2.5 px-3 text-right">Rejects</th>
+                    <th className="py-2.5 px-3 text-right">Efficiency</th>
+                    <th className="py-2.5 px-3 text-right">Downtime</th>
+                    {user.role === 'owner' && <th className="py-2.5 px-3 text-right">Owner</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                  {records.map((r) => {
+                    const isExpanded = expandedId === r.id;
+                    return (
+                      <FragmentRow
+                        key={r.id}
+                        record={r}
+                        isExpanded={isExpanded}
+                        isOwner={user.role === 'owner'}
+                        onToggle={() => setExpandedId(isExpanded ? null : r.id)}
+                        onOwnerEdit={() => openAdminEdit(r)}
+                      />
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ADMIN EDIT MODAL */}
+      {adminEditRecord && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-edit-title"
+        >
+          <div className="w-full max-w-lg bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6 space-y-4">
+            <h3 id="admin-edit-title" className="text-lg font-bold">
+              Owner Audited Edit — Record #{adminEditRecord.id}
+            </h3>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6]">
+              {adminEditRecord.production_date} · {adminEditRecord.shift_code} ·{' '}
+              {adminEditRecord.machine_code} · {adminEditRecord.operator_name}. All before/after values are stored in the immutable audit log.
+            </p>
+            <form onSubmit={submitAdminEdit} className="space-y-3">
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Cycle Time (s)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={adminCycle}
+                    onChange={(e) => setAdminCycle(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Good Qty</label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={adminGood}
+                    onChange={(e) => setAdminGood(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Rejected Qty</label>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={adminRejected}
+                    onChange={(e) => setAdminRejected(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] font-mono text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Audit Reason (Required)</label>
+                <input
+                  type="text"
+                  required
+                  value={adminReason}
+                  onChange={(e) => setAdminReason(e.target.value)}
+                  placeholder="Why is this owner edit being made?"
+                  className="w-full px-3 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-sm"
+                />
+              </div>
+              {adminEditError && (
+                <div className="text-xs text-red-600 dark:text-red-400">{adminEditError}</div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminEditRecord(null)}
+                  className="px-4 py-2 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAdminEdit}
+                  className="px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-semibold disabled:opacity-60"
+                >
+                  {savingAdminEdit ? 'Saving...' : 'Save Audited Edit'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SummaryCard({
+  label,
+  value,
+  detail,
+}: {
+  label: string;
+  value: string;
+  detail: string;
+}) {
+  return (
+    <div className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-4">
+      <div className="text-xs font-medium text-[#556F8C] dark:text-[#9FB8D6]">{label}</div>
+      <div className="mt-1.5 text-xl font-bold font-mono text-[#0B1F3A] dark:text-white tabular-nums">
+        {value}
+      </div>
+      <div className="mt-1 text-xs text-[#556F8C] dark:text-[#8FB0D3] truncate">{detail}</div>
+    </div>
+  );
+}
+
+function FragmentRow({
+  record: r,
+  isExpanded,
+  isOwner,
+  onToggle,
+  onOwnerEdit,
+}: {
+  record: ProductionRecord;
+  isExpanded: boolean;
+  isOwner: boolean;
+  onToggle: () => void;
+  onOwnerEdit: () => void;
+}) {
+  return (
+    <>
+      <tr
+        onClick={onToggle}
+        className="hover:bg-[#F4F8FC]/70 dark:hover:bg-[#102442] cursor-pointer"
+      >
+        <td className="py-2.5 px-3 text-[#556F8C]">
+          {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+        </td>
+        <td className="py-2.5 px-3 whitespace-nowrap font-mono text-xs">
+          {r.production_date} · {r.shift_code}
+        </td>
+        <td className="py-2.5 px-3 whitespace-nowrap font-mono text-xs">{r.machine_code}</td>
+        <td className="py-2.5 px-3 whitespace-nowrap text-xs">
+          <div className="font-medium text-[#0B1F3A] dark:text-white">{r.operator_name}</div>
+          <div className="font-mono text-[#556F8C] dark:text-[#9FB8D6]">{r.operator_code}</div>
+        </td>
+        <td className="py-2.5 px-3 text-xs">
+          <div className="font-medium text-[#0B1F3A] dark:text-white">{r.part_name}</div>
+          <div className="font-mono text-[#556F8C] dark:text-[#9FB8D6]">
+            {r.job_code} · {r.operation_code}
+          </div>
+        </td>
+        <td className="py-2.5 px-3 text-right font-mono tabular-nums">{r.target_quantity}</td>
+        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+          {r.good_actual_qty}
+        </td>
+        <td className="py-2.5 px-3 text-right font-mono tabular-nums">{r.rejected_qty}</td>
+        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+          {r.production_efficiency !== null ? `${r.production_efficiency}%` : 'Unavailable'}
+        </td>
+        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+          {r.total_downtime_minutes} min
+        </td>
+        {isOwner && (
+          <td
+            className="py-2.5 px-3 text-right whitespace-nowrap"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOwnerEdit();
+            }}
+          >
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0284C7] dark:text-[#38BDF8] hover:underline"
+            >
+              <Edit3 className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
+          </td>
+        )}
+      </tr>
+      {isExpanded && (
+        <tr className="bg-[#F4F8FC]/60 dark:bg-[#09182D]">
+          <td colSpan={isOwner ? 11 : 10} className="px-6 py-4 text-xs space-y-2">
+            <div className="flex flex-wrap gap-6 text-[#3E5673] dark:text-[#B4C8E0]">
+              <span>
+                Allocated Hours: <strong className="font-mono">{r.allocated_hours} hr</strong>
+              </span>
+              <span>
+                Cycle Time: <strong className="font-mono">{r.cycle_time_seconds} s/part</strong>
+              </span>
+              <span>
+                Total Produced: <strong className="font-mono">{r.total_produced} pcs</strong>
+              </span>
+              <span>
+                Shortfall: <strong className="font-mono">{r.shortfall} pcs</strong>
+              </span>
+              <span>
+                Above-Target: <strong className="font-mono">+{r.above_target} pcs</strong>
+              </span>
+              <span>
+                Reject Rate:{' '}
+                <strong className="font-mono">
+                  {r.reject_rate !== null ? `${r.reject_rate}%` : 'Unavailable'}
+                </strong>
+              </span>
+            </div>
+            <div>
+              <span className="font-semibold text-[#0B1F3A] dark:text-white">Downtime Stoppages: </span>
+              {r.stoppages.length === 0 ? (
+                <span className="text-[#556F8C] dark:text-[#9FB8D6]">None reported (0 min)</span>
+              ) : (
+                <span>
+                  {r.stoppages
+                    .map(
+                      (s) =>
+                        `${s.reason_name} (${s.duration_minutes} min${s.note ? ` — ${s.note}` : ''})`
+                    )
+                    .join(' · ')}
+                </span>
+              )}
+            </div>
+            {r.notes && (
+              <div>
+                <span className="font-semibold text-[#0B1F3A] dark:text-white">Notes: </span>
+                <span>{r.notes}</span>
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
