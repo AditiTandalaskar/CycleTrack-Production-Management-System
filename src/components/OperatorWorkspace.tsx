@@ -101,7 +101,7 @@ export function OperatorWorkspace({
   const [stoppages, setStoppages] = useState<DraftStoppage[]>([]);
   const [slotAllocations, setSlotAllocations] = useState<ShiftAllocation[]>([]);
   const [submittingEntry, setSubmittingEntry] = useState(false);
-  const [entryMessage, setEntryMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
+  const [entryMessage, setEntryMessage] = useState<{ type: 'success' | 'warning' | 'error'; text: string } | null>(
     null
   );
 
@@ -303,13 +303,13 @@ export function OperatorWorkspace({
         })),
       };
 
-      const res = await apiRequest<{ message: string; target_quantity: number }>('/api/records', {
+      const res = await apiRequest<{ message: string; target_quantity: number; review_flags?: string[] }>('/api/records', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
 
       setEntryMessage({
-        type: 'success',
+        type: res.review_flags && res.review_flags.length > 0 ? 'warning' : 'success',
         text: `${res.message} Target quantity calculated: ${res.target_quantity} pieces.`,
       });
       setGoodQty('');
@@ -544,10 +544,12 @@ export function OperatorWorkspace({
                 className={`p-4 rounded-lg border text-sm flex items-start gap-2.5 ${
                   entryMessage.type === 'success'
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                    : entryMessage.type === 'warning'
+                    ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
                     : 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200'
                 }`}
               >
-                {entryMessage.type === 'success' ? (
+                {entryMessage.type !== 'error' ? (
                   <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" />
                 ) : (
                   <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />

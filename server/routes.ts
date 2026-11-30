@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { getDb } from './db.ts';
+import { checkRecord, describeFlags } from './dataChecks.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -64,6 +65,10 @@ interface RawRecordRow {
   rejected_qty: number;
   total_downtime_minutes: number;
   notes: string;
+  review_flags: string | null;
+  flags_reviewed_by: number | null;
+  flags_reviewed_at: string | null;
+  flags_review_note: string | null;
   correction_request_used: number;
   edit_window_open: number;
   is_locked: number;
@@ -167,6 +172,7 @@ async function enrichRecords(rows: RawRecordRow[]) {
     above_target: calculateAboveTarget(row.good_actual_qty, row.target_quantity),
     reject_rate: calculateRejectRate(row.good_actual_qty, row.rejected_qty),
     hourly_target_rate: calculateHourlyTargetRate(row.target_quantity, row.allocated_hours),
+    review_flag_list: describeFlags(row.review_flags),
     stoppages: stoppagesByRecord.get(row.id) ?? [],
     correction_request: correctionByRecord.get(row.id) ?? null,
   }));
@@ -849,6 +855,20 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const dataCheck = checkRecord({
+        target_quantity: targetQty,
+        good_actual_qty,
+        rejected_qty,
+        total_downtime_minutes: stoppageCheck.totalMinutes,
+        allocated_hours: allocatedHours,
+        shift_duration_hours: settings.shift_duration_hours,
+      });
+      if (dataCheck.errors.length > 0) {
+        res.status(400).json({ error: dataCheck.errors.join(' ') });
+        return;
+      }
+      const reviewFlags = dataCheck.flags.length ? dataCheck.flags.join(',') : null;
+
       try {
         await db.exec('BEGIN');
         const insertRes = await db
@@ -856,8 +876,8 @@ export function createApiRouter(): Router {
             `INSERT INTO production_records (
               production_date, shift_code, machine_id, job_id, operation_id, operator_id,
               allocated_hours, cycle_time_seconds, target_quantity, good_actual_qty, rejected_qty,
-              total_downtime_minutes, notes, is_demo
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+              total_downtime_minutes, notes, review_flags, is_demo
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
           )
           .run(
             production_date,
@@ -872,7 +892,8 @@ export function createApiRouter(): Router {
             good_actual_qty,
             rejected_qty,
             stoppageCheck.totalMinutes,
-            notes
+            notes,
+            reviewFlags
           );
 
         const recordId = Number(insertRes.lastInsertRowid);
@@ -902,15 +923,20 @@ export function createApiRouter(): Router {
             good_actual_qty,
             rejected_qty,
             total_downtime_minutes: stoppageCheck.totalMinutes,
+            review_flags: reviewFlags,
           })
         );
 
         await db.exec('COMMIT');
+        const flagText = describeFlags(reviewFlags).map((f) => f.label.toLowerCase()).join('; ');
         res.status(201).json({
           id: recordId,
           target_quantity: targetQty,
           allocated_hours: allocatedHours,
-          message: 'Production record saved successfully.',
+          review_flags: dataCheck.flags,
+          message: flagText
+            ? `Production record saved. Your supervisor will double-check it because: ${flagText}.`
+            : 'Production record saved successfully.',
         });
       } catch (err) {
         await db.exec('ROLLBACK');
@@ -1012,6 +1038,21 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const editSettings = await getSystemSettings();
+      const dataCheck = checkRecord({
+        target_quantity: targetQty,
+        good_actual_qty,
+        rejected_qty,
+        total_downtime_minutes: stoppageCheck.totalMinutes,
+        allocated_hours: existing.allocated_hours,
+        shift_duration_hours: editSettings.shift_duration_hours,
+      });
+      if (dataCheck.errors.length > 0) {
+        res.status(400).json({ error: dataCheck.errors.join(' ') });
+        return;
+      }
+      const reviewFlags = dataCheck.flags.length ? dataCheck.flags.join(',') : null;
+
       const existingStoppages = await db
         .prepare('SELECT reason_id, duration_minutes, entered_value, entered_unit, note FROM downtime_events WHERE record_id = ?')
         .all(recordId);
@@ -1023,6 +1064,7 @@ export function createApiRouter(): Router {
         rejected_qty: existing.rejected_qty,
         total_downtime_minutes: existing.total_downtime_minutes,
         notes: existing.notes,
+        review_flags: existing.review_flags,
         stoppages: existingStoppages,
       };
 
@@ -1033,6 +1075,7 @@ export function createApiRouter(): Router {
         rejected_qty,
         total_downtime_minutes: stoppageCheck.totalMinutes,
         notes,
+        review_flags: reviewFlags,
         stoppages: stoppageCheck.items,
       };
 
@@ -1043,7 +1086,9 @@ export function createApiRouter(): Router {
           await db.prepare(
             `UPDATE production_records
              SET cycle_time_seconds = ?, target_quantity = ?, good_actual_qty = ?, rejected_qty = ?,
-                 total_downtime_minutes = ?, notes = ?, edit_window_open = 0, is_locked = 1, updated_at = NOW()
+                 total_downtime_minutes = ?, notes = ?, review_flags = ?,
+                 flags_reviewed_by = NULL, flags_reviewed_at = NULL, flags_review_note = NULL,
+                 edit_window_open = 0, is_locked = 1, updated_at = NOW()
              WHERE id = ?`
           ).run(
             cycle_time_seconds,
@@ -1052,6 +1097,7 @@ export function createApiRouter(): Router {
             rejected_qty,
             stoppageCheck.totalMinutes,
             notes,
+            reviewFlags,
             recordId
           );
 
@@ -1064,7 +1110,9 @@ export function createApiRouter(): Router {
           await db.prepare(
             `UPDATE production_records
              SET cycle_time_seconds = ?, target_quantity = ?, good_actual_qty = ?, rejected_qty = ?,
-                 total_downtime_minutes = ?, notes = ?, updated_at = NOW()
+                 total_downtime_minutes = ?, notes = ?, review_flags = ?,
+                 flags_reviewed_by = NULL, flags_reviewed_at = NULL, flags_review_note = NULL,
+                 updated_at = NOW()
              WHERE id = ?`
           ).run(
             cycle_time_seconds,
@@ -1073,6 +1121,7 @@ export function createApiRouter(): Router {
             rejected_qty,
             stoppageCheck.totalMinutes,
             notes,
+            reviewFlags,
             recordId
           );
         }
@@ -1461,6 +1510,8 @@ export function createApiRouter(): Router {
         'Total Downtime (min)',
         'Downtime Stoppages',
         'Lock Status',
+        'Review Flags',
+        'Flags Checked By Supervisor',
         'Notes',
       ];
 
@@ -1493,6 +1544,8 @@ export function createApiRouter(): Router {
           r.total_downtime_minutes,
           stoppageSummary || 'None',
           r.is_locked ? 'Locked' : r.edit_window_open ? 'Edit Approved' : 'Submitted',
+          r.review_flag_list.map((f) => f.label).join(' | ') || 'None',
+          r.review_flags ? (r.flags_reviewed_at ? 'Yes' : 'Not yet') : '',
           r.notes,
         ];
         lines.push(line.map(escapeCsvCell).join(','));
@@ -2348,6 +2401,95 @@ export function createApiRouter(): Router {
          VALUES ('password_reset', ?, 'PASSWORD_RESET_REJECTED', ?, NULL, ?, ?)`
       ).run(id, req.user!.id, JSON.stringify({ user_id: request.user_id, full_name: request.full_name }), note);
       res.json({ message: `Request from ${request.full_name} rejected.` });
+    }
+  );
+
+  // ---------------------------------------------------------------------
+  // Entries to Check: saved records with unusual numbers (review flags).
+  // Supervisors and the owner check them; nobody's numbers are changed here.
+  // ---------------------------------------------------------------------
+  router.get(
+    '/review-queue',
+    requireAuth,
+    requireRoles('supervisor', 'owner'),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      const db = getDb();
+      const baseSql = `
+        SELECT pr.*,
+               m.machine_code, m.machine_name, m.machine_type,
+               j.job_code, j.part_name, j.vehicle_segment,
+               op.operation_code, op.operation_name,
+               u.username AS operator_username, u.employee_code AS operator_code, u.full_name AS operator_name,
+               rv.full_name AS flags_reviewed_by_name
+        FROM production_records pr
+        JOIN machines m ON m.id = pr.machine_id
+        JOIN jobs j ON j.id = pr.job_id
+        JOIN operations op ON op.id = pr.operation_id
+        JOIN users u ON u.id = pr.operator_id
+        LEFT JOIN users rv ON rv.id = pr.flags_reviewed_by
+        WHERE pr.review_flags IS NOT NULL AND pr.review_flags <> ''`;
+      const pending = (await db
+        .prepare(`${baseSql} AND pr.flags_reviewed_at IS NULL ORDER BY pr.production_date DESC, pr.id DESC`)
+        .all()) as unknown as RawRecordRow[];
+      const checked = (await db
+        .prepare(`${baseSql} AND pr.flags_reviewed_at IS NOT NULL ORDER BY pr.flags_reviewed_at DESC LIMIT 50`)
+        .all()) as unknown as RawRecordRow[];
+      res.json({ pending: await enrichRecords(pending), checked: await enrichRecords(checked) });
+    }
+  );
+
+  router.post(
+    '/records/:id/check-flags',
+    requireAuth,
+    requireRoles('supervisor', 'owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const recordId = Number(req.params.id);
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+      if (!Number.isInteger(recordId) || recordId <= 0) {
+        res.status(400).json({ error: 'Invalid record ID.' });
+        return;
+      }
+      if (note.length < 3) {
+        res.status(400).json({ error: 'Write what you found (for example "Spoke to operator, count is correct").' });
+        return;
+      }
+      const db = getDb();
+      const record = (await db
+        .prepare('SELECT id, review_flags, flags_reviewed_at FROM production_records WHERE id = ?')
+        .get(recordId)) as { id: number; review_flags: string | null; flags_reviewed_at: string | null } | undefined;
+      if (!record) {
+        res.status(404).json({ error: 'Production record not found.' });
+        return;
+      }
+      if (!record.review_flags) {
+        res.status(400).json({ error: 'This record has nothing to check.' });
+        return;
+      }
+      if (record.flags_reviewed_at) {
+        res.status(409).json({ error: 'This record was already checked.' });
+        return;
+      }
+      try {
+        await db.exec('BEGIN');
+        await db
+          .prepare(
+            `UPDATE production_records
+             SET flags_reviewed_by = ?, flags_reviewed_at = NOW(), flags_review_note = ?
+             WHERE id = ?`
+          )
+          .run(req.user!.id, note.slice(0, 255), recordId);
+        await db
+          .prepare(
+            `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+             VALUES ('production_record', ?, 'FLAGS_CHECKED', ?, ?, NULL, ?)`
+          )
+          .run(recordId, req.user!.id, JSON.stringify({ review_flags: record.review_flags }), note.slice(0, 255));
+        await db.exec('COMMIT');
+        res.json({ message: 'Marked as checked. If a number was wrong, approve a correction for the operator.' });
+      } catch {
+        await db.exec('ROLLBACK');
+        res.status(500).json({ error: 'Unable to save the check.' });
+      }
     }
   );
 
