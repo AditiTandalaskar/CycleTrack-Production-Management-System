@@ -149,6 +149,26 @@ Type a new starting password twice (it is not shown on screen). The owner signs 
 - **Total downtime (minutes)** = sum of stoppage durations converted to minutes. Tracked separately without reducing the shift target or claiming exact parts lost.
 - **Multi-record summaries**: Aggregated from summed counts (`sum(good) / sum(target)`, `sum(rejected) / sum(total_produced)`), never averaged row percentages.
 
+### Plant routing and standard cycle times
+
+All 9 parts go through **OP-10** (CNC setup 1: facing & turning) and **OP-20** (CNC setup 2: flip, back-face & chamfer) on any of **CNC-1 to CNC-8**. Four parts also need **OP-30** (drilling, pockets or spline) on **VMC-1 or VMC-2**. The app blocks a VMC operation on a CNC machine and the other way round.
+
+Each cell is the standard cycle time, then the target for a normal 8-hour shift (`floor(8 × 3600 ÷ cycle time)`).
+
+| Part | OP-10 (CNC) | OP-20 (CNC) | OP-30 (VMC) |
+|---|---|---|---|
+| THF-01 Threaded Hub Flange | 180 s → 160 | 75 s → 384 | – |
+| MMF-02 Multi-Hole Mounting Flange | 150 s → 192 | 75 s → 384 | 195 s → 147 |
+| PBW-03 Plain Bushing / Thrust Washer | 75 s → 384 | 45 s → 640 | – |
+| FRD-04 Forged Recessed Disc / Hub | 95 s → 303 | 50 s → 576 | – |
+| PCP-05 Pocketed Cam / Clutch Plate | 105 s → 274 | 75 s → 384 | 345 s → 83 |
+| GFS-06 Grooved Flanged Stub Shaft | 155 s → 185 | 100 s → 288 | – |
+| HSR-07 Heavy Stepped Rotor Shaft | 150 s → 192 | 150 s → 192 | – |
+| SSS-08 Slender Stepped Shaft (Grooved) | 135 s → 213 | 135 s → 213 | 60 s → 480 |
+| ESD-09 External Splined Drive Shaft | 145 s → 198 | 140 s → 205 | 390 s → 73 |
+
+When a supervisor splits a machine's shift between jobs, the target uses the allocated hours instead of 8 (for example GFS-06 OP-20 for 4 hours: `floor(4 × 3600 ÷ 100)` = 144). The owner can change these standards under **Master Data & Settings**; the values above are the starting setup from `sql/003_seed_plant_setup.py`.
+
 ---
 
 ## 4. Local Backup & Restore Procedure (18-Month Retention)
