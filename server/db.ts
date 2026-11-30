@@ -54,6 +54,11 @@ export function getPool(): Pool {
     jsonStrings: true,
     timezone: 'Z',
   });
+  // Store and compare timestamps in UTC (NOW(), CURRENT_TIMESTAMP), the same
+  // way the original SQLite version did; the screens convert to local time.
+  pool.pool.on('connection', (conn) => {
+    conn.query("SET time_zone = '+00:00'");
+  });
   return pool;
 }
 
