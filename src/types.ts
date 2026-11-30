@@ -12,6 +12,7 @@ export interface AuthUser {
   full_name: string;
   role: RoleName;
   is_active: number;
+  must_change_password: number;
 }
 
 export interface Machine {

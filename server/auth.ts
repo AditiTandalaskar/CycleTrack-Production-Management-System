@@ -16,6 +16,8 @@ export interface AuthUser {
   full_name: string;
   role: RoleName;
   is_active: number;
+  /** 1 until the user replaces the starting password the owner gave them. */
+  must_change_password: number;
 }
 
 export interface AuthenticatedRequest extends Request {
