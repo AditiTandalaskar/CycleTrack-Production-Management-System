@@ -30,6 +30,7 @@ import { ManagementDashboard, type ManagementTab } from './components/Management
 import { SupervisorConsole } from './components/SupervisorConsole.tsx';
 import { AdminConsole, type OwnerTab } from './components/AdminConsole.tsx';
 import { ReportsInsightsView } from './components/ReportsInsightsView.tsx';
+import { PasswordResetRequestsView } from './components/PasswordResetRequestsView.tsx';
 
 type NavKey =
   | `op:${OperatorTab}`
@@ -37,12 +38,16 @@ type NavKey =
   | 'reports:insights'
   | 'sup:corrections'
   | 'sup:allocations'
+  | 'sup:password-resets'
+  | 'owner:password-requests'
   | `owner:${OwnerTab}`;
 
 interface NavItem {
   key: NavKey;
   label: string;
   icon: typeof BarChart3;
+  /** Red count shown next to the label, e.g. requests waiting. */
+  badge?: number;
 }
 
 const ROLE_LABELS: Record<AuthUser['role'], string> = {
@@ -61,6 +66,31 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [metaError, setMetaError] = useState('');
   const [showPasswordDialog, setShowPasswordDialog] = useState(false);
+  const [pendingResets, setPendingResets] = useState(0);
+
+  async function loadPendingResets() {
+    try {
+      const res = await apiRequest<{ pending: unknown[] }>('/api/password-resets');
+      setPendingResets(res.pending.length);
+    } catch {
+      // The badge is a convenience; ignore failures.
+    }
+  }
+
+  const canHandleResets = Boolean(
+    user && !user.must_change_password && (user.role === 'supervisor' || user.role === 'owner')
+  );
+
+  useEffect(() => {
+    if (!canHandleResets) {
+      setPendingResets(0);
+      return;
+    }
+    loadPendingResets();
+    const timer = window.setInterval(loadPendingResets, 60_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canHandleResets, user?.id]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -147,6 +177,7 @@ export default function App() {
         ? [
             { key: 'sup:corrections', label: 'Review Corrections', icon: CheckSquare },
             { key: 'sup:allocations', label: 'Split-Shift Hours', icon: Split },
+            { key: 'sup:password-resets', label: 'Password Requests', icon: KeyRound, badge: pendingResets },
             { key: 'reports:insights', label: 'Reports & AI Insights', icon: FileText },
             { key: 'mgmt:overview', label: 'Production Overview', icon: BarChart3 },
             { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
@@ -168,6 +199,7 @@ export default function App() {
               { key: 'reports:insights', label: 'Reports & AI Insights', icon: FileText },
               { key: 'owner:permissions', label: 'Supervisor Permissions', icon: ShieldCheck },
               { key: 'owner:audit', label: 'Activity & Audit Trail', icon: History },
+              { key: 'owner:password-requests', label: 'Password Requests', icon: KeyRound, badge: pendingResets },
               { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
               { key: 'mgmt:jobs', label: 'Job & Operations', icon: Layers },
               { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
@@ -209,6 +241,14 @@ export default function App() {
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{item.label}</span>
+                {item.badge ? (
+                  <span
+                    className="ml-auto min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-bold text-center"
+                    aria-label={`${item.badge} waiting`}
+                  >
+                    {item.badge}
+                  </span>
+                ) : null}
               </button>
             );
           })}
@@ -387,7 +427,15 @@ export default function App() {
                 <SupervisorConsole meta={meta} mode="corrections" />
               )}
 
-              {user.role === 'owner' && activeNav.startsWith('owner:') && (
+              {user.role === 'supervisor' && activeNav === 'sup:password-resets' && (
+                <PasswordResetRequestsView viewer="supervisor" onChanged={loadPendingResets} />
+              )}
+
+              {user.role === 'owner' && activeNav === 'owner:password-requests' && (
+                <PasswordResetRequestsView viewer="owner" onChanged={loadPendingResets} />
+              )}
+
+              {user.role === 'owner' && activeNav.startsWith('owner:') && activeNav !== 'owner:password-requests' && (
                 <AdminConsole
                   activeTab={activeNav.slice(6) as OwnerTab}
                   onMetaUpdated={loadMeta}

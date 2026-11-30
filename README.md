@@ -19,6 +19,7 @@ Key rules built into the system:
 - **CNC → VMC routing is enforced:** an operation belongs to a machine type, so a VMC operation cannot be logged on a CNC machine.
 - **Duplicate entries are blocked** by a unique key on (date, shift, machine, part, operation, operator).
 - **Every change is audited** with before/after JSON snapshots.
+- **Forgotten passwords** are handled inside the plant, no email needed: an operator's request goes to a supervisor, other staff go to the owner, and the owner sees a log of every reset.
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
 - **The AI only explains numbers the code has computed.** Daily and monthly Gemini reports are built from a JSON snapshot of verified metrics and cached so unchanged data never costs a second API call.
 
@@ -45,7 +46,8 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 - [x] React UI running on MySQL with a least-privilege app user
 - [ ] Data-quality rules on every shift entry (impossible counts rejected, unusual ones flagged for review)
-- [ ] First-sign-in password change for every account
+- [x] First-sign-in password change for every account
+- [x] Forgot-password requests: supervisors reset operators, the owner resets other staff, the owner sees every decision
 - [ ] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
@@ -65,7 +67,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`.
 
 ### Step 3: Configure `.env`
 Open **PowerShell** in the project folder:

@@ -2152,7 +2152,202 @@ export function createApiRouter(): Router {
         `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
          VALUES ('user', ?, 'PASSWORD_RESET', ?, NULL, NULL, 'Owner set a new starting password.')`
       ).run(id, req.user!.id);
+      await db
+        .prepare(
+          `UPDATE password_reset_requests
+           SET status = 'APPROVED', open_user_id = NULL, handled_by = ?, handled_at = NOW(),
+               handler_note = 'Reset directly by the owner from User Accounts.'
+           WHERE open_user_id = ?`
+        )
+        .run(req.user!.id, id);
       res.json({ message: 'Starting password set. The user must change it at their next sign-in.' });
+    }
+  );
+
+  // ---------------------------------------------------------------------------
+  // Forgot-password requests
+  //   operator                          -> approved by a supervisor
+  //   supervisor / manager / plant head -> approved by the owner
+  // The owner sees every approval and rejection in the audit trail.
+  // ---------------------------------------------------------------------------
+
+  /** Who may approve a reset for a user with this role. */
+  function resetApproverRole(targetRole: RoleName): RoleName | null {
+    if (targetRole === 'operator') return 'supervisor';
+    if (targetRole === 'owner') return null;
+    return 'owner';
+  }
+
+  router.post('/auth/forgot-password', async (req, res: Response) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
+    // Same answer whether or not the username exists, so the form cannot be
+    // used to find out which usernames are real.
+    const generic = {
+      message:
+        'If that username exists, your request has been sent. Operators: ask your supervisor. Supervisors and other staff: the Plant Owner will set a new starting password.',
+    };
+    if (!username) {
+      res.status(400).json({ error: 'Please enter your username.' });
+      return;
+    }
+    const db = getDb();
+    const target = (await db
+      .prepare(
+        `SELECT u.id, r.role_key AS role, u.is_active
+         FROM users u JOIN roles r ON r.id = u.role_id
+         WHERE LOWER(u.username) = ?`
+      )
+      .get(username)) as { id: number; role: RoleName; is_active: number } | undefined;
+    if (!target || !target.is_active || !resetApproverRole(target.role)) {
+      res.json(generic);
+      return;
+    }
+    try {
+      const result = await db
+        .prepare(`INSERT INTO password_reset_requests (user_id, status, open_user_id) VALUES (?, 'PENDING', ?)`)
+        .run(target.id, target.id);
+      await db.prepare(
+        `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+         VALUES ('password_reset', ?, 'PASSWORD_RESET_REQUESTED', ?, NULL, NULL, 'User asked for a password reset from the sign-in page.')`
+      ).run(Number(result.lastInsertRowid), target.id);
+    } catch (err) {
+      // A request is already waiting for this user; nothing more to do.
+      if (!isDuplicateKeyError(err)) throw err;
+    }
+    res.json(generic);
+  });
+
+  router.get(
+    '/password-resets',
+    requireAuth,
+    requireRoles('supervisor', 'owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const db = getDb();
+      const isOwner = req.user!.role === 'owner';
+      const rows = await db
+        .prepare(
+          `SELECT pr.id, pr.status, pr.requested_at, pr.handled_at, pr.handler_note,
+                  u.id AS user_id, u.full_name, u.username, u.employee_code, r.role_key AS role,
+                  r.display_name AS role_display,
+                  h.full_name AS handled_by_name, h.username AS handled_by_username,
+                  hr.display_name AS handled_by_role
+           FROM password_reset_requests pr
+           JOIN users u ON u.id = pr.user_id
+           JOIN roles r ON r.id = u.role_id
+           LEFT JOIN users h ON h.id = pr.handled_by
+           LEFT JOIN roles hr ON hr.id = h.role_id
+           ${isOwner ? '' : "WHERE r.role_key = 'operator'"}
+           ORDER BY (pr.status = 'PENDING') DESC, pr.requested_at DESC
+           LIMIT 300`
+        )
+        .all<Record<string, unknown> & { role: RoleName; status: string }>();
+      const approver = req.user!.role;
+      res.json({
+        // Requests this user is responsible for.
+        pending: rows.filter((r) => r.status === 'PENDING' && resetApproverRole(r.role) === approver),
+        // Operator requests are the supervisors' job; the owner watches them here.
+        pending_for_supervisors: isOwner
+          ? rows.filter((r) => r.status === 'PENDING' && resetApproverRole(r.role) === 'supervisor')
+          : [],
+        history: rows.filter((r) => r.status !== 'PENDING'),
+      });
+    }
+  );
+
+  async function loadOpenRequest(id: number) {
+    return (await getDb()
+      .prepare(
+        `SELECT pr.id, pr.user_id, pr.status, u.full_name, r.role_key AS role
+         FROM password_reset_requests pr
+         JOIN users u ON u.id = pr.user_id
+         JOIN roles r ON r.id = u.role_id
+         WHERE pr.id = ?`
+      )
+      .get(id)) as { id: number; user_id: number; status: string; full_name: string; role: RoleName } | undefined;
+  }
+
+  router.post(
+    '/password-resets/:id/approve',
+    requireAuth,
+    requireRoles('supervisor', 'owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = Number(req.params.id);
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const request = await loadOpenRequest(id);
+      if (!request || request.status !== 'PENDING') {
+        res.status(404).json({ error: 'This request was not found or has already been handled.' });
+        return;
+      }
+      if (resetApproverRole(request.role) !== req.user!.role) {
+        res.status(403).json({ error: 'Only a supervisor can reset an operator; only the owner can reset other staff.' });
+        return;
+      }
+      const policyError = validateNewPassword(password);
+      if (policyError) {
+        res.status(400).json({ error: policyError });
+        return;
+      }
+      const db = getDb();
+      await db.exec('BEGIN');
+      try {
+        await db
+          .prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?')
+          .run(hashPassword(password), request.user_id);
+        await db
+          .prepare(
+            `UPDATE password_reset_requests
+             SET status = 'APPROVED', open_user_id = NULL, handled_by = ?, handled_at = NOW()
+             WHERE id = ?`
+          )
+          .run(req.user!.id, id);
+        await db.prepare(
+          `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+           VALUES ('password_reset', ?, 'PASSWORD_RESET_APPROVED', ?, NULL, ?, 'New starting password set; user must change it at next sign-in.')`
+        ).run(id, req.user!.id, JSON.stringify({ user_id: request.user_id, full_name: request.full_name }));
+        await db.exec('COMMIT');
+      } catch (err) {
+        await db.exec('ROLLBACK');
+        throw err;
+      }
+      res.json({
+        message: `New starting password set for ${request.full_name}. Give it to them in person; they must change it at their next sign-in.`,
+      });
+    }
+  );
+
+  router.post(
+    '/password-resets/:id/reject',
+    requireAuth,
+    requireRoles('supervisor', 'owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const id = Number(req.params.id);
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 255) : '';
+      if (!note) {
+        res.status(400).json({ error: 'Please write a short reason for rejecting the request.' });
+        return;
+      }
+      const request = await loadOpenRequest(id);
+      if (!request || request.status !== 'PENDING') {
+        res.status(404).json({ error: 'This request was not found or has already been handled.' });
+        return;
+      }
+      if (resetApproverRole(request.role) !== req.user!.role) {
+        res.status(403).json({ error: 'Only a supervisor can handle an operator request; only the owner can handle other staff.' });
+        return;
+      }
+      const db = getDb();
+      await db
+        .prepare(
+          `UPDATE password_reset_requests
+           SET status = 'REJECTED', open_user_id = NULL, handled_by = ?, handled_at = NOW(), handler_note = ?
+           WHERE id = ?`
+        )
+        .run(req.user!.id, note, id);
+      await db.prepare(
+        `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+         VALUES ('password_reset', ?, 'PASSWORD_RESET_REJECTED', ?, NULL, ?, ?)`
+      ).run(id, req.user!.id, JSON.stringify({ user_id: request.user_id, full_name: request.full_name }), note);
+      res.json({ message: `Request from ${request.full_name} rejected.` });
     }
   );
 

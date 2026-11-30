@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Eye, EyeOff, Lock, Moon, Sun } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, Moon, Sun } from 'lucide-react';
 import { apiRequest, setAuthToken } from '../api/client.ts';
 import type { AuthUser } from '../types.ts';
 import { PrecisionShaftIllustration } from './PrecisionShaftIllustration.tsx';
@@ -17,6 +17,36 @@ export function LoginView({ darkMode, onToggleDarkMode, onLoginSuccess }: LoginV
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotUsername, setForgotUsername] = useState('');
+  const [forgotMessage, setForgotMessage] = useState('');
+  const [forgotError, setForgotError] = useState('');
+
+  async function handleForgotSubmit(e: FormEvent) {
+    e.preventDefault();
+    setForgotError('');
+    setForgotMessage('');
+    setSubmitting(true);
+    try {
+      const res = await apiRequest<{ message: string }>('/api/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ username: forgotUsername.trim() }),
+      });
+      setForgotMessage(res.message);
+    } catch (err) {
+      setForgotError(err instanceof Error ? err.message : 'Unable to send the request.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function showForgot(open: boolean) {
+    setForgotMode(open);
+    setForgotUsername(open ? username.trim() : '');
+    setForgotMessage('');
+    setForgotError('');
+    setError('');
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -102,6 +132,73 @@ export function LoginView({ darkMode, onToggleDarkMode, onLoginSuccess }: LoginV
           {/* Right Sign-In Card */}
           <section className="lg:col-span-5 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-8 flex flex-col justify-center">
             <div>
+            {forgotMode ? (
+              <>
+              <div className="flex items-center gap-2 text-[#0B1F3A] dark:text-white">
+                <KeyRound className="w-5 h-5 text-[#0284C7] dark:text-[#38BDF8]" />
+                <h2 className="text-xl font-bold">Forgot your password?</h2>
+              </div>
+              <p className="mt-1.5 text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                Enter your username and send a request. Operators: your supervisor will give you a new starting password.
+                Supervisors and other staff: the Plant Owner will. You will choose your own password after signing in with it.
+              </p>
+
+              {forgotMessage ? (
+                <div
+                  role="status"
+                  className="mt-6 p-4 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-sm text-emerald-800 dark:text-emerald-200"
+                >
+                  {forgotMessage}
+                </div>
+              ) : (
+                <form onSubmit={handleForgotSubmit} className="mt-6 space-y-4">
+                  <div>
+                    <label htmlFor="forgot-username" className="block text-sm font-medium mb-1.5">
+                      Username
+                    </label>
+                    <input
+                      id="forgot-username"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={forgotUsername}
+                      onChange={(e) => setForgotUsername(e.target.value)}
+                      placeholder="Enter your assigned username"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-[#0B1F3A] dark:text-white placeholder:text-[#7D95B0] dark:placeholder:text-[#6685A8]"
+                    />
+                  </div>
+                  {forgotError && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 text-sm text-red-800 dark:text-red-200"
+                    >
+                      {forgotError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full py-2.5 px-4 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] dark:bg-[#0EA5E9] dark:hover:bg-[#0284C7] text-white font-semibold transition-colors disabled:opacity-60"
+                  >
+                    {submitting ? 'Sending...' : 'Send Reset Request'}
+                  </button>
+                </form>
+              )}
+
+              <div className="mt-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => showForgot(false)}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[#0284C7] dark:text-[#38BDF8] hover:underline"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Back to sign in
+                </button>
+              </div>
+
+              </>
+            ) : (
+              <>
               <div className="flex items-center gap-2 text-[#0B1F3A] dark:text-white">
                 <Lock className="w-5 h-5 text-[#0284C7] dark:text-[#38BDF8]" />
                 <h2 className="text-xl font-bold">Sign in to your account</h2>
@@ -169,10 +266,21 @@ export function LoginView({ darkMode, onToggleDarkMode, onLoginSuccess }: LoginV
                 >
                   {submitting ? 'Signing in...' : 'Sign In'}
                 </button>
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => showForgot(true)}
+                    className="text-sm font-medium text-[#0284C7] dark:text-[#38BDF8] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
               </form>
 
+              </>
+            )}
               <p className="mt-6 pt-5 border-t border-[#DCE7F3] dark:border-[#1A3152] text-xs text-[#556F8C] dark:text-[#9FB8D6] leading-relaxed">
-                Accounts are created by the Plant Owner. Contact your Supervisor or the Plant Owner for password resets or new employee onboarding.
+                Accounts are created by the Plant Owner. New employees: ask your Supervisor or the Plant Owner for your username and starting password.
               </p>
             </div>
           </section>
