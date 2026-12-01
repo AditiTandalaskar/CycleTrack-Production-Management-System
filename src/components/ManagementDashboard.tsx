@@ -10,7 +10,7 @@ import type {
 import { formatMinutesAsHoursAndMins } from '../utils/calculations.ts';
 import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx';
 
-export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'records';
+export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'people' | 'records';
 
 interface ManagementDashboardProps {
   user: AuthUser;
@@ -296,7 +296,25 @@ export function ManagementDashboard({
       )}
 
       {/* KPI Row (Aggregate across selected filters) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <SummaryCard
+          label="OEE · Overall Equipment Effectiveness"
+          value={pctText(summary?.oee)}
+          detail={
+            summary && summary.oee !== null
+              ? `A ${pctText(summary.availability)} × P ${pctText(summary.performance)} × Q ${pctText(summary.quality)}`
+              : 'Availability × Performance × Quality'
+          }
+        />
+        <SummaryCard
+          label="MTTR / MTBF"
+          value={
+            dashboard && dashboard.reliability.breakdown_count > 0
+              ? `${mttrText(dashboard.reliability.mttr_minutes)} / ${mtbfText(dashboard.reliability.mtbf_minutes)}`
+              : 'No breakdowns'
+          }
+          detail={`Avg repair time / avg running time between breakdowns · ${dashboard?.reliability.breakdown_count ?? 0} breakdowns`}
+        />
         <SummaryCard
           label="Total Target"
           value={summary ? `${summary.total_target.toLocaleString()} pcs` : '—'}
@@ -368,9 +386,60 @@ export function ManagementDashboard({
 
           <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">OEE by Month</h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+                OEE (Overall Equipment Effectiveness) = Availability × Performance × Quality, on 8 planned
+                productive hours per machine shift. Availability: share of planned time the machine ran.
+                Performance: how close it ran to the standard cycle time. Quality: share of good parts.
+                World-class plants reach about 85%; 60% is typical for a machine shop.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                    <th className="py-2.5 px-4">Month</th>
+                    <th className="py-2.5 px-3 text-right">Records</th>
+                    <th className="py-2.5 px-3 text-right">Availability</th>
+                    <th className="py-2.5 px-3 text-right">Performance</th>
+                    <th className="py-2.5 px-3 text-right">Quality</th>
+                    <th className="py-2.5 px-3 text-right">OEE</th>
+                    <th className="py-2.5 px-4 text-right">Production Efficiency</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                  {dashboard.monthly_trend.map((m) => (
+                    <tr key={m.month}>
+                      <td className="py-2.5 px-4 font-mono text-xs">{monthLabel(m.month)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{m.record_count}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{pctText(m.availability)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{pctText(m.performance)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{pctText(m.quality)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">{pctText(m.oee)}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{pctText(m.overall_production_efficiency)}</td>
+                    </tr>
+                  ))}
+                  {dashboard.monthly_trend.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                        No records for the selected filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
                 Concise Shift Summary (By Date & Shift)
               </h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+                One row per date and shift: how many machines and operators worked, and what the shift produced against
+                its target.
+              </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
@@ -437,13 +506,15 @@ export function ManagementDashboard({
 
       {/* VIEW 2: MACHINE PERFORMANCE (8 CNC + 2 VMC — PLANT 1) */}
       {activeTab === 'machines' && dashboard && (
+        <div className="space-y-6">
+
         <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
             <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
               Machine Performance (8 CNC & 2 VMC — Plant 1)
             </h3>
             <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-              Aggregated across filtered records per configured Plant 1 machine.
+              Output per machine across the filtered records.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -502,6 +573,50 @@ export function ManagementDashboard({
             </table>
           </div>
         </section>
+
+        <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+            <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Machine OEE & Reliability</h3>
+            <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+              OEE (Overall Equipment Effectiveness) splits each machine's losses into availability, speed and quality.
+              MTTR (Mean Time To Repair) is the average repair time of a breakdown: shorter is better. MTBF (Mean Time
+              Between Failures) is the average running time between two breakdowns: longer is better.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                  <th className="py-2.5 px-4">Machine</th>
+                  <th className="py-2.5 px-3 text-right">Availability</th>
+                  <th className="py-2.5 px-3 text-right">Performance</th>
+                  <th className="py-2.5 px-3 text-right">Quality</th>
+                  <th className="py-2.5 px-3 text-right">OEE</th>
+                  <th className="py-2.5 px-3 text-right">Breakdowns</th>
+                  <th className="py-2.5 px-3 text-right">MTTR</th>
+                  <th className="py-2.5 px-4 text-right">MTBF</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                {dashboard.machine_performance.map((m) => (
+                  <tr key={m.machine_id}>
+                    <td className="py-2 px-4 font-mono text-xs font-semibold whitespace-nowrap">
+                      {m.machine_code} · {m.machine_type}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{dashPct(m.availability)}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{dashPct(m.performance)}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{dashPct(m.quality)}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{dashPct(m.oee)}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{m.breakdown_count}</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">{mttrText(m.mttr_minutes)}</td>
+                    <td className="py-2 px-4 text-right font-mono tabular-nums">{mtbfText(m.mtbf_minutes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+        </div>
       )}
 
       {/* VIEW 3: JOB & OPERATION ANALYSIS */}
@@ -512,7 +627,8 @@ export function ManagementDashboard({
               Job & Operation Analysis
             </h3>
             <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-              Component-wise performance broken down by operation number.
+              Component-wise performance broken down by operation number. OEE (Overall Equipment Effectiveness) shows
+              how much of the planned machine time turned into good parts for each part and operation.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -527,7 +643,8 @@ export function ManagementDashboard({
                   <th className="py-2.5 px-3 text-right">Rejects</th>
                   <th className="py-2.5 px-3 text-right">Reject Rate</th>
                   <th className="py-2.5 px-3 text-right">Shortfall</th>
-                  <th className="py-2.5 px-4 text-right">Production Efficiency</th>
+                  <th className="py-2.5 px-3 text-right">Production Efficiency</th>
+                  <th className="py-2.5 px-4 text-right">OEE</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
@@ -550,16 +667,17 @@ export function ManagementDashboard({
                       {row.overall_reject_rate !== null ? `${row.overall_reject_rate}%` : 'Unavailable'}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">{row.total_shortfall}</td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold">
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
                       {row.overall_production_efficiency !== null
                         ? `${row.overall_production_efficiency}%`
                         : 'Unavailable'}
                     </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums">{pctText(row.oee)}</td>
                   </tr>
                 ))}
                 {dashboard.job_operation_analysis.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                    <td colSpan={10} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
                       No job and operation records match the selected filters.
                     </td>
                   </tr>
@@ -573,7 +691,7 @@ export function ManagementDashboard({
       {/* VIEW 4: DOWNTIME ANALYSIS */}
       {activeTab === 'downtime' && dashboard && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-6 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6">
+          <section className="lg:col-span-5 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl p-6">
             <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
               Downtime Duration by Reason
             </h3>
@@ -583,7 +701,7 @@ export function ManagementDashboard({
             <DowntimeByReasonChart data={dashboard.downtime_by_reason} />
           </section>
 
-          <section className="lg:col-span-6 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+          <section className="lg:col-span-7 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
                 Downtime by Machine
@@ -595,7 +713,10 @@ export function ManagementDashboard({
                   <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
                     <th className="py-2.5 px-4">Machine</th>
                     <th className="py-2.5 px-3 text-right">Records</th>
-                    <th className="py-2.5 px-4 text-right">Total Downtime</th>
+                    <th className="py-2.5 px-3 text-right">Total Downtime</th>
+                    <th className="py-2.5 px-3 text-right">Breakdowns</th>
+                    <th className="py-2.5 px-3 text-right">MTTR</th>
+                    <th className="py-2.5 px-4 text-right">MTBF</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
@@ -604,20 +725,85 @@ export function ManagementDashboard({
                     .sort((a, b) => b.total_downtime_minutes - a.total_downtime_minutes)
                     .map((m) => (
                       <tr key={m.machine_id}>
-                        <td className="py-2 px-4 font-mono text-xs">
-                          {m.machine_code} ({m.machine_type})
-                        </td>
+                        <td className="py-2 px-4 font-mono text-xs whitespace-nowrap">{m.machine_code}</td>
                         <td className="py-2 px-3 text-right font-mono tabular-nums">{m.record_count}</td>
-                        <td className="py-2 px-4 text-right font-mono tabular-nums font-semibold">
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">
                           {Math.round(m.total_downtime_minutes)} min
                         </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">{m.breakdown_count}</td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">{mttrText(m.mttr_minutes)}</td>
+                        <td className="py-2 px-4 text-right font-mono tabular-nums whitespace-nowrap">{mtbfText(m.mtbf_minutes)}</td>
                       </tr>
                     ))}
                 </tbody>
               </table>
             </div>
           </section>
+
+          <section className="lg:col-span-12 bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+              <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Downtime Pareto</h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+                A Pareto chart uses the 80/20 rule: a few reasons usually cause most of the lost time. Reasons are listed
+                from the largest loss to the smallest; the ones marked Top cause make up about 80% of downtime, so fix
+                those first.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                    <th className="py-2.5 px-4">Reason</th>
+                    <th className="py-2.5 px-3 text-right">Stoppages</th>
+                    <th className="py-2.5 px-3 text-right">Minutes</th>
+                    <th className="py-2.5 px-3 text-right">Share</th>
+                    <th className="py-2.5 px-3 text-right">Cumulative</th>
+                    <th className="py-2.5 px-4 w-1/3">Share of lost time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+                  {dashboard.downtime_pareto.map((r, i) => {
+                    const before = i === 0 ? 0 : dashboard.downtime_pareto[i - 1].cumulative_percent;
+                    const vital = before < 80;
+                    return (
+                      <tr key={r.reason_code} className={vital ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''}>
+                        <td className="py-2 px-4">
+                          {r.reason_name}
+                          {vital && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200">
+                              Top cause
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">{r.stoppage_count}</td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">{Math.round(r.total_minutes)}</td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums">{r.share_percent}%</td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{r.cumulative_percent}%</td>
+                        <td className="py-2 px-4">
+                          <div className="h-2 rounded-full bg-[#E7F0FA] dark:bg-[#13294B]">
+                            <div className="h-2 rounded-full bg-[#0284C7] dark:bg-[#38BDF8]" style={{ width: `${r.share_percent}%` }} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {dashboard.downtime_pareto.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                        No stoppages recorded for the selected filters.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
+      )}
+
+      {/* VIEW 4b: OPERATORS & SHIFTS */}
+      {activeTab === 'people' && dashboard && (
+        <PeopleAndShifts dashboard={dashboard} />
       )}
 
       {/* VIEW 5: ALL PRODUCTION RECORDS SEARCH & AUDIT */}
@@ -795,7 +981,7 @@ function SummaryCard({
       <div className="mt-1.5 text-xl font-bold font-mono text-[#0B1F3A] dark:text-white tabular-nums">
         {value}
       </div>
-      <div className="mt-1 text-xs text-[#556F8C] dark:text-[#8FB0D3] truncate">{detail}</div>
+      <div className="mt-1 text-xs text-[#556F8C] dark:text-[#8FB0D3]">{detail}</div>
     </div>
   );
 }
@@ -916,5 +1102,137 @@ function FragmentRow({
         </tr>
       )}
     </>
+  );
+}
+
+function pctText(value: number | null | undefined): string {
+  return value === null || value === undefined ? 'Unavailable' : `${value}%`;
+}
+
+/** Percent, or a dash when there is no data (machines that did not run). */
+function dashPct(value: number | null | undefined): string {
+  return value === null || value === undefined ? '–' : `${value}%`;
+}
+
+/** MTTR: shown in minutes. */
+function mttrText(value: number | null | undefined): string {
+  return value === null || value === undefined ? '–' : `${Math.round(value)} min`;
+}
+
+/** MTBF: shown in running hours. */
+function mtbfText(value: number | null | undefined): string {
+  return value === null || value === undefined ? '–' : `${(value / 60).toFixed(1)} h`;
+}
+
+function monthLabel(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+function PeopleAndShifts({ dashboard }: { dashboard: DashboardPayload }) {
+  const [day, night] = dashboard.shift_comparison;
+  const rows: Array<[string, (s: DashboardPayload['shift_comparison'][number]) => string]> = [
+    ['Records', (s) => s.record_count.toLocaleString()],
+    ['Operators who worked', (s) => String(s.operators_active)],
+    ['Good output', (s) => `${s.total_good_output.toLocaleString()} pcs`],
+    ['Production efficiency', (s) => pctText(s.overall_production_efficiency)],
+    ['Reject rate', (s) => pctText(s.overall_reject_rate)],
+    ['Downtime', (s) => `${Math.round(s.total_downtime_minutes).toLocaleString()} min`],
+    ['Availability', (s) => pctText(s.availability)],
+    ['Performance', (s) => pctText(s.performance)],
+    ['Quality', (s) => pctText(s.quality)],
+    ['OEE', (s) => pctText(s.oee)],
+  ];
+  const gap =
+    day && night && day.oee !== null && night.oee !== null ? Number((day.oee - night.oee).toFixed(2)) : null;
+
+  return (
+    <div className="space-y-6">
+      <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+          <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Day vs Night Shift</h3>
+          <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+            The same measures for both shifts, side by side. OEE (Overall Equipment Effectiveness) = Availability ×
+            Performance × Quality.
+            {gap !== null &&
+              (gap === 0
+                ? ' Both shifts have the same OEE.'
+                : ` The ${gap > 0 ? 'Day' : 'Night'} shift's OEE is ${Math.abs(gap)} points higher.`)}
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                <th className="py-2.5 px-4">Measure</th>
+                <th className="py-2.5 px-3 text-right">Day (08:00–20:00)</th>
+                <th className="py-2.5 px-4 text-right">Night (20:00–08:00)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+              {rows.map(([label, get]) => (
+                <tr key={label}>
+                  <td className="py-2 px-4">{label}</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{day ? get(day) : '–'}</td>
+                  <td className="py-2 px-4 text-right font-mono tabular-nums">{night ? get(night) : '–'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+          <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Operator Results</h3>
+          <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+            Target attainment (good ÷ target) and reject rate for each operator. Use it to plan training, not to
+            blame: the machine and the part also affect these numbers.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+                <th className="py-2.5 px-4">Operator</th>
+                <th className="py-2.5 px-3 text-right">Shifts (Day / Night)</th>
+                <th className="py-2.5 px-3 text-right">Target</th>
+                <th className="py-2.5 px-3 text-right">Good Output</th>
+                <th className="py-2.5 px-3 text-right">Attainment</th>
+                <th className="py-2.5 px-3 text-right">Reject Rate</th>
+                <th className="py-2.5 px-3 text-right">OEE</th>
+                <th className="py-2.5 px-4 text-right">Flagged Entries</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+              {dashboard.operator_performance.map((o) => (
+                <tr key={o.operator_code}>
+                  <td className="py-2 px-4">
+                    <div className="font-medium text-[#0B1F3A] dark:text-white">{o.operator_name}</div>
+                    <div className="font-mono text-xs text-[#556F8C] dark:text-[#9FB8D6]">{o.operator_code}</div>
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">
+                    {o.day_shifts} / {o.night_shifts}
+                  </td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{o.total_target.toLocaleString()}</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{o.total_good_output.toLocaleString()}</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{pctText(o.overall_production_efficiency)}</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{pctText(o.overall_reject_rate)}</td>
+                  <td className="py-2 px-3 text-right font-mono tabular-nums">{pctText(o.oee)}</td>
+                  <td className="py-2 px-4 text-right font-mono tabular-nums">{o.flagged_entries}</td>
+                </tr>
+              ))}
+              {dashboard.operator_performance.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-sm text-[#556F8C] dark:text-[#9FB8D6]">
+                    No records for the selected filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
   );
 }

@@ -202,6 +202,7 @@ export default function App() {
             { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
             { key: 'mgmt:jobs', label: 'Job & Operations', icon: Layers },
             { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
+            { key: 'mgmt:people', label: 'Operators & Shifts', icon: Users },
             { key: 'mgmt:records', label: 'All Records', icon: ClipboardList },
           ]
         : user.role === 'manager' || user.role === 'plant_head'
@@ -211,6 +212,7 @@ export default function App() {
               { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
               { key: 'mgmt:jobs', label: 'Job & Operations', icon: Layers },
               { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
+            { key: 'mgmt:people', label: 'Operators & Shifts', icon: Users },
               { key: 'mgmt:records', label: 'All Records & CSV', icon: ClipboardList },
             ]
           : [
@@ -223,6 +225,7 @@ export default function App() {
               { key: 'mgmt:machines', label: 'Machine Performance', icon: Cpu },
               { key: 'mgmt:jobs', label: 'Job & Operations', icon: Layers },
               { key: 'mgmt:downtime', label: 'Downtime Analysis', icon: Clock },
+            { key: 'mgmt:people', label: 'Operators & Shifts', icon: Users },
               { key: 'mgmt:records', label: 'All Records & CSV', icon: ClipboardList },
               { key: 'sup:allocations', label: 'Split-Shift Hours', icon: Split },
               { key: 'owner:master', label: 'Master Data & Settings', icon: Settings },
