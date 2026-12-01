@@ -298,7 +298,7 @@ export function ManagementDashboard({
       {/* KPI Row (Aggregate across selected filters) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <SummaryCard
-          label="OEE"
+          label="OEE · Overall Equipment Effectiveness"
           value={pctText(summary?.oee)}
           detail={
             summary && summary.oee !== null
@@ -313,7 +313,7 @@ export function ManagementDashboard({
               ? `${mttrText(dashboard.reliability.mttr_minutes)} / ${mtbfText(dashboard.reliability.mtbf_minutes)}`
               : 'No breakdowns'
           }
-          detail={`${dashboard?.reliability.breakdown_count ?? 0} machine breakdowns`}
+          detail={`Avg repair time / avg running time between breakdowns · ${dashboard?.reliability.breakdown_count ?? 0} breakdowns`}
         />
         <SummaryCard
           label="Total Target"
@@ -388,7 +388,9 @@ export function ManagementDashboard({
             <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">OEE by Month</h3>
               <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-                OEE = Availability × Performance × Quality, on 8 planned productive hours per machine shift.
+                OEE (Overall Equipment Effectiveness) = Availability × Performance × Quality, on 8 planned
+                productive hours per machine shift. Availability: share of planned time the machine ran.
+                Performance: how close it ran to the standard cycle time. Quality: share of good parts.
                 World-class plants reach about 85%; 60% is typical for a machine shop.
               </p>
             </div>
@@ -434,6 +436,10 @@ export function ManagementDashboard({
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
                 Concise Shift Summary (By Date & Shift)
               </h3>
+              <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
+                One row per date and shift: how many machines and operators worked, and what the shift produced against
+                its target.
+              </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
@@ -572,8 +578,9 @@ export function ManagementDashboard({
           <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
             <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Machine OEE & Reliability</h3>
             <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-              OEE splits each machine's losses into availability, speed and quality. MTTR is the average repair time
-              of a breakdown (shorter is better); MTBF is the average running time between breakdowns (longer is better).
+              OEE (Overall Equipment Effectiveness) splits each machine's losses into availability, speed and quality.
+              MTTR (Mean Time To Repair) is the average repair time of a breakdown: shorter is better. MTBF (Mean Time
+              Between Failures) is the average running time between two breakdowns: longer is better.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -620,7 +627,8 @@ export function ManagementDashboard({
               Job & Operation Analysis
             </h3>
             <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-              Component-wise performance broken down by operation number.
+              Component-wise performance broken down by operation number. OEE (Overall Equipment Effectiveness) shows
+              how much of the planned machine time turned into good parts for each part and operation.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -736,8 +744,9 @@ export function ManagementDashboard({
             <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Downtime Pareto</h3>
               <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-                Reasons from the largest loss to the smallest. The reasons up to about 80% cumulative are the few that
-                cause most of the lost time; fix those first.
+                A Pareto chart uses the 80/20 rule: a few reasons usually cause most of the lost time. Reasons are listed
+                from the largest loss to the smallest; the ones marked Top cause make up about 80% of downtime, so fix
+                those first.
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -972,7 +981,7 @@ function SummaryCard({
       <div className="mt-1.5 text-xl font-bold font-mono text-[#0B1F3A] dark:text-white tabular-nums">
         {value}
       </div>
-      <div className="mt-1 text-xs text-[#556F8C] dark:text-[#8FB0D3] truncate">{detail}</div>
+      <div className="mt-1 text-xs text-[#556F8C] dark:text-[#8FB0D3]">{detail}</div>
     </div>
   );
 }
@@ -1143,7 +1152,8 @@ function PeopleAndShifts({ dashboard }: { dashboard: DashboardPayload }) {
         <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
           <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Day vs Night Shift</h3>
           <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5">
-            The same measures for both shifts, side by side.
+            The same measures for both shifts, side by side. OEE (Overall Equipment Effectiveness) = Availability ×
+            Performance × Quality.
             {gap !== null &&
               (gap === 0
                 ? ' Both shifts have the same OEE.'
