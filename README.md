@@ -52,6 +52,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - Added **Vitest**, a test runner for TypeScript projects. It is a *dev dependency*: it is installed for development and testing only and is not part of the running app. Run the tests with `npm test`.
 - 62 tests in `tests/`, each with its expected answer worked out by hand (see "How the calculations are tested").
 - Added **GitHub Actions** (`.github/workflows/tests.yml`): on every pull request, GitHub installs the project on its own computer, runs the TypeScript check (`tsc --noEmit`) and the tests, and shows a green ✓ or red ✗ on the pull request.
+- The workflow uses `actions/checkout@v5` and `actions/setup-node@v5`. The first run used v4, which GitHub warned about because v4 runs on Node.js 20, which GitHub Actions is retiring.
 - Result: no formula errors found. Two formulas were broken on purpose to confirm the tests catch mistakes.
 - The plan was reordered so the tests come before the forecast: the forecast, costs and AI check all depend on these formulas.
 
