@@ -477,7 +477,7 @@ def summarize(entries: list[Entry], allocations: list[Allocation]) -> dict:
 # Sample cost rates (assumptions, written only where the owner has not set one)
 # --------------------------------------------------------------------------
 
-SAMPLE_HOUR_RATES = {"cnc_hour_rate": 650, "vmc_hour_rate": 900}
+SAMPLE_HOUR_RATES = {"CNC": 650, "VMC": 900}
 # part: (material cost per piece, selling price per piece), in rupees.
 # Selling price = material + about Rs 1,100 per standard machining hour of all its operations
 # (machine cost plus margin), rounded.
@@ -522,30 +522,35 @@ def load_plant(cur) -> dict:
     return {"machines": machines, "jobs": jobs, "ops": ops, "users": users, "reasons": reasons, "standards": standards}
 
 
-def apply_sample_rates(cur) -> dict:
-    """Fill sample cost rates only where none is set. Returns what was set, so a batch delete can undo it."""
-    set_rates: dict = {"settings": {}, "jobs": {}}
-    for col, value in SAMPLE_HOUR_RATES.items():
-        cur.execute(f"SELECT {col} FROM system_settings WHERE id = 1")
-        row = cur.fetchone()
-        if row and row[0] is None:
-            cur.execute(f"UPDATE system_settings SET {col} = %s WHERE id = 1", (value,))
-            set_rates["settings"][col] = value
+def apply_sample_rates(cur, start: date) -> dict:
+    """Set sample cost rates from the batch's first month, only for a machine type or part that has no rate at all.
+    Returns what was set, so a batch delete can undo it."""
+    month = start.strftime("%Y-%m")
+    set_rates: dict = {"effective_month": month, "hour_rates": {}, "part_rates": {}}
+    for machine_type, value in SAMPLE_HOUR_RATES.items():
+        cur.execute("SELECT COUNT(*) FROM machine_hour_rates WHERE machine_type = %s", (machine_type,))
+        if cur.fetchone()[0] == 0:
+            cur.execute(
+                "INSERT INTO machine_hour_rates (machine_type, effective_month, hour_rate) VALUES (%s, %s, %s)",
+                (machine_type, month, value),
+            )
+            set_rates["hour_rates"][machine_type] = value
     for code, (material, price) in SAMPLE_PART_RATES.items():
         cur.execute(
-            """UPDATE jobs SET material_cost_per_piece = %s, selling_price_per_piece = %s
-               WHERE job_code = %s AND material_cost_per_piece IS NULL AND selling_price_per_piece IS NULL""",
-            (material, price, code),
+            """INSERT INTO part_rates (job_id, effective_month, material_cost_per_piece, selling_price_per_piece)
+               SELECT j.id, %s, %s, %s FROM jobs j
+               WHERE j.job_code = %s AND NOT EXISTS (SELECT 1 FROM part_rates pr WHERE pr.job_id = j.id)""",
+            (month, material, price, code),
         )
         if cur.rowcount:
-            set_rates["jobs"][code] = [material, price]
+            set_rates["part_rates"][code] = [material, price]
     return set_rates
 
 
 def write_batch(conn, entries: list[Entry], allocations: list[Allocation], start: date, end: date, seed: int, summary: dict) -> int:
     cur = conn.cursor()
     plant = load_plant(cur)
-    rates = apply_sample_rates(cur)
+    rates = apply_sample_rates(cur, start)
     cur.execute(
         "INSERT INTO synthetic_batches (start_date, end_date, random_seed, summary_json, rates_set_json) VALUES (%s, %s, %s, %s, %s)",
         (start, end, seed, json.dumps(summary), json.dumps(rates)),
@@ -622,14 +627,18 @@ def delete_batch(conn, batch_id: int) -> None:
     )
     allocs = cur.rowcount
     # Undo the sample rates this batch set, unless the owner has changed them since.
-    for col, value in rates.get("settings", {}).items():
-        if col in SAMPLE_HOUR_RATES:
-            cur.execute(f"UPDATE system_settings SET {col} = NULL WHERE id = 1 AND {col} = %s", (value,))
-    for code, (material, price) in rates.get("jobs", {}).items():
+    month = rates.get("effective_month")
+    for machine_type, value in rates.get("hour_rates", {}).items():
         cur.execute(
-            """UPDATE jobs SET material_cost_per_piece = NULL, selling_price_per_piece = NULL
-               WHERE job_code = %s AND material_cost_per_piece = %s AND selling_price_per_piece = %s""",
-            (code, material, price),
+            "DELETE FROM machine_hour_rates WHERE machine_type = %s AND effective_month = %s AND hour_rate = %s",
+            (machine_type, month, value),
+        )
+    for code, (material, price) in rates.get("part_rates", {}).items():
+        cur.execute(
+            """DELETE pr FROM part_rates pr JOIN jobs j ON j.id = pr.job_id
+               WHERE j.job_code = %s AND pr.effective_month = %s
+                 AND pr.material_cost_per_piece = %s AND pr.selling_price_per_piece = %s""",
+            (code, month, material, price),
         )
     # AI reports for these dates were written from data that no longer exists.
     cur.execute(
