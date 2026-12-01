@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS system_settings (
   productive_hours_per_shift DECIMAL(5,2) NOT NULL DEFAULT 8.00,
   shift_duration_hours DECIMAL(5,2) NOT NULL DEFAULT 12.00,
   retention_months INT NOT NULL DEFAULT 18,
+  cnc_hour_rate DECIMAL(10,2) NULL,
+  vmc_hour_rate DECIMAL(10,2) NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_settings_single_row CHECK (id = 1)
 ) ENGINE=InnoDB;
@@ -55,6 +57,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   job_code VARCHAR(40) NOT NULL UNIQUE,
   part_name VARCHAR(140) NOT NULL,
   vehicle_segment ENUM('Two-Wheeler', 'Three-Wheeler', 'Shared') NOT NULL,
+  material_cost_per_piece DECIMAL(10,2) NULL,
+  selling_price_per_piece DECIMAL(10,2) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   is_demo TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

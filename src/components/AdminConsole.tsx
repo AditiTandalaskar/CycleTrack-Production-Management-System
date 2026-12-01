@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { apiRequest } from '../api/client.ts';
+import { CostRatesForm } from './CostRatesForm.tsx';
 import type {
   AuditLogEntry,
   DowntimeReason,
@@ -696,6 +697,16 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
               </button>
             </div>
           </form>
+
+          <CostRatesForm
+            jobs={data.jobs}
+            settings={data.settings}
+            onSaved={async (text) => {
+              setMessage({ type: 'success', text });
+              await loadOwnerData();
+            }}
+            onError={(text) => setMessage({ type: 'error', text })}
+          />
 
           {/* Machines & Jobs */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

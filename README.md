@@ -51,6 +51,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [x] Forgot-password requests: supervisors reset operators, the owner resets other staff, the owner sees every decision
 - [x] Owner password recovery script (run on the server computer only)
 - [x] OEE by machine, part, month, shift and operator; downtime Pareto; MTTR and MTBF; Day vs Night
+- [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [ ] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
@@ -70,7 +71,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`, `sql/010_add_cost_rates.sql`.
 
 ### Step 3: Configure `.env`
 Open **PowerShell** in the project folder:
@@ -165,6 +166,19 @@ All of these use the same filtered records as the rest of the dashboard and are 
 - **Downtime Pareto** = stoppage reasons sorted from the largest loss, with each reason's share and the running total. Reasons up to about 80% are marked *Top cause*.
 - **Operator results** = target attainment (good ÷ target), reject rate, OEE, Day/Night shift count and flagged entries per operator.
 - **Day vs Night** = every measure above for each shift, side by side.
+
+### Cost metrics (₹)
+
+Visible only to the **owner, plant head and manager** (the API leaves them out for everyone else). The owner sets the rates under **Master Data & Settings → Cost Rates**: a machine hour rate for CNC and for VMC (power, tooling, maintenance and the operator's wage share for one machine hour), and a material cost and selling price per piece for each part.
+
+- **Scrap cost** = rejected pieces × (material cost + cycle time in hours × machine hour rate). A scrapped part wastes its material *and* the machine time spent on it.
+- **Downtime cost** = downtime hours (counted up to the planned hours) × machine hour rate.
+- **Lost sales value** = shortfall pieces × selling price.
+- **Production cost** = planned hours × machine hour rate + pieces made × material cost.
+- **Cost per good piece** = production cost ÷ good pieces.
+- Downtime cost and lost sales value describe the **same lost time from two sides** (what the idle machine cost, and what the missing parts would have sold for), so they are **never added together**.
+- Records whose part or machine type has no rate yet are counted and shown in an amber note, so a missing rate never silently makes costs look smaller.
+- Shown as: Cost of Losses (overview, with a monthly table), Machine Costs and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
 
 ### Plant routing and standard cycle times
 
