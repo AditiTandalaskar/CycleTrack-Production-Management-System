@@ -23,6 +23,7 @@ Key rules built into the system:
 - **Forgotten passwords** are handled inside the plant, no email needed: an operator's request goes to a supervisor, other staff go to the owner, and the owner sees a log of every reset. If the owner forgets their own password, a recovery script is run on the server computer (see below).
 - **Combined rates use summed counts** (`Σgood ÷ Σtarget`), never an average of row percentages.
 - **The AI only explains numbers the code has computed.** Daily and monthly Gemini reports are built from a JSON snapshot of verified metrics and cached so unchanged data never costs a second API call.
+- **Every number the AI writes is checked.** After a report is generated, each figure in its factual sentences is compared with that snapshot; any figure that is not found is highlighted with a warning instead of being trusted silently.
 
 ## How it is built
 
@@ -52,8 +53,9 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [x] Owner password recovery script (run on the server computer only)
 - [x] OEE by machine, part, month, shift and operator; downtime Pareto; MTTR and MTBF; Day vs Night
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
-- [ ] AI report number check (flags any figure the AI wrote that is not in the computed data)
-- [ ] OEE (Availability × Performance × Quality) and downtime Pareto
+- [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
+- [ ] Output forecast with a baseline, a better model and a backtest (MAPE)
+- [ ] Automated tests for the calculations
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -179,6 +181,18 @@ Visible only to the **owner, plant head and manager** (the API leaves them out f
 - Downtime cost and lost sales value describe the **same lost time from two sides** (what the idle machine cost, and what the missing parts would have sold for), so they are **never added together**.
 - Records whose part or machine type has no rate yet are counted and shown in an amber note, so a missing rate never silently makes costs look smaller.
 - Shown as: Cost of Losses (overview, with a monthly table), Machine Costs and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
+
+### AI number check
+
+Gemini is told to use only the numbers in the snapshot, but a language model can still round wrongly, mix up two machines or work out a figure of its own. So after every daily or monthly report, `server/numberCheck.ts` reads each number in the report's **factual** parts (daily: headline and summary lines; monthly: summary, what went well, what went wrong, downtime impact) and looks for it in the snapshot that was sent to Gemini.
+
+- A number **matches** when it equals a snapshot value after rounding to the decimals the AI wrote (87.5% and 87% both match 87.46).
+- Downtime minutes also match when written as hours (210 min → 3.5 h); a negative change also matches without its sign ("down 120").
+- **Not checked:** dates, months and years; machine, part and operation codes (CNC-02, OP-10); ordinals (1st, 2nd); small counting words 0–3; the plant facts in the prompt (8 productive hours, 12-hour shifts); and suggestions or next-shift actions, because those are ideas and targets, not facts.
+- The page shows a green note when every number matches, or an amber warning listing each number that was not found, with the number highlighted in the report. The report is still shown, because a mismatch may only be a different rounding.
+- The prompt also tells Gemini not to calculate new numbers (percentage changes, averages), so a mismatch usually means a real mistake.
+- **Limitation:** the check confirms that a number exists in the data, not that it is attached to the right machine or shift. "CNC-3 ran at 91.2%" passes if 91.2 is any value in the snapshot (for example the Day shift's efficiency). Matching each number to its label is a possible next step.
+- The result is worked out each time a report is opened, from the snapshot saved with that report, so reports saved before this feature are checked too. The counts are also written to the audit log when a report is generated.
 
 ### Plant routing and standard cycle times
 

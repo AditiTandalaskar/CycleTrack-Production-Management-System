@@ -515,6 +515,13 @@ export interface StoredAiReport<T> {
   generated_at: string;
   is_stale: boolean;
   report: T;
+  number_check: NumberCheckResult;
+}
+
+export interface NumberCheckResult {
+  numbers_checked: number;
+  numbers_matched: number;
+  unmatched: Array<{ raw: string; sentence: string }>;
 }
 
 export interface RecentDailyReportDigest {
