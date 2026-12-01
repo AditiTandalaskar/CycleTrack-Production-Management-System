@@ -48,6 +48,12 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Fixes found with the year of data (PR #21)**
+- **Cost double-counting fixed.** A part passes OP-10 → OP-20 (→ OP-30), so each piece appears in one entry per operation. Lost sales were valued at the full selling price at *every* operation, and material was counted at every operation. Now lost sales are counted only at the part's last operation and material only at its first (routing order from the part's cycle-time standards). On the synthetic year, lost sales value is now about ₹3.8 crore for the year (downtime cost about ₹34 lakh; the two are never added).
+- **Cost per finished part** (overview and monthly table) is now a rolled-up unit cost: each operation's cost per good piece, added up per part, averaged over finished parts. Total cost ÷ finished parts was tried first and swung from ₹83 to ₹285 between months, because of pieces waiting between operations and a fast OP-20 making more pieces than OP-10 fed it. Machine Costs and Part Costs keep *cost per good piece at that operation*, and a part's operations add up to its full cost.
+- **Forecast: hours first.** The forecast now has two tabs: standard hours earned (main, about ±9% typical error) and good pieces (about ±16%), each with its own model and MAPE. Gemini's explanation covers both.
+- 7 new cost tests with hand-worked numbers, including the two-operation cases that would have caught the bug (82 TypeScript tests in all).
+
 **Synthetic data generator (PR #20)**
 - New `scripts/generate_synthetic_data.py`: one year of shift entries (about 6,200 entries, 6,000+ stoppages and about 300 split-shift allocations) from a model of the shop floor. See section 5.
 - Each run is a **batch** listed in two new tables (`synthetic_batches`, `synthetic_batch_rows`; migration `sql/011_add_synthetic_batches.sql`), so `--delete-batch` removes exactly that data, the AI reports for those dates, and the sample cost rates it set (unless the owner has changed them since). The app never reads these tables, and nothing in the app says the data is synthetic.
@@ -117,7 +123,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [x] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [x] Automated tests for the calculations and the forecast (75 tests, run on every pull request)
+- [x] Automated tests for the calculations, costs and the forecast (82 TypeScript + 17 Python tests, run on every pull request)
 - [x] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -249,9 +255,11 @@ Visible only to the **owner, plant head and manager** (the API leaves them out f
 
 - **Scrap cost** = rejected pieces × (material cost + cycle time in hours × machine hour rate). A scrapped part wastes its material *and* the machine time spent on it.
 - **Downtime cost** = downtime hours (counted up to the planned hours) × machine hour rate.
-- **Lost sales value** = shortfall pieces × selling price.
-- **Production cost** = planned hours × machine hour rate + pieces made × material cost.
-- **Cost per good piece** = production cost ÷ good pieces.
+- **One part, several operations:** a part passes OP-10 → OP-20 (→ OP-30 on a VMC), and the same piece appears in one shift entry per operation. So material is counted **once, at the part's first operation**, and lost sales **once, at its last operation** (the routing comes from the part's active cycle-time standards, in operation order).
+- **Lost sales value** = shortfall pieces at the part's last operation × selling price.
+- **Production cost** = planned hours × machine hour rate + pieces made × material cost (material at the first operation only).
+- **Cost per finished part** (overview and monthly table) is a **rolled-up unit cost**: for each part, add the cost per good piece of each of its operations (material sits in the first), then average the parts weighted by finished parts (good pieces out of the last operation). Simply dividing total cost by finished parts was tried first and swung from ₹83 to ₹285 between months, because pieces wait between operations and a fast OP-20 can make more pieces than OP-10 fed it that month. A part with an operation that made no good pieces in the period is left out (its unit cost would be incomplete).
+- **Cost per good piece** (Machine Costs, Part Costs) = production cost of those entries ÷ their good pieces, i.e. the cost of one good piece at that stage. A part's operations add up to its cost per finished part.
 - Downtime cost and lost sales value describe the **same lost time from two sides** (what the idle machine cost, and what the missing parts would have sold for), so they are **never added together**.
 - Records whose part or machine type has no rate yet are counted and shown in an amber note, so a missing rate never silently makes costs look smaller.
 - Shown as: Cost of Losses (overview, with a monthly table), Machine Costs and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
@@ -270,16 +278,17 @@ Gemini is told to use only the numbers in the snapshot, but a language model can
 
 ### Output forecast
 
-The **Output Forecast** block on Production Overview (manager, plant head and owner) predicts the plant's good output for each of the next **6 working days** (Monday to Saturday). It uses all past entries, not the dashboard filters.
+The **Output Forecast** block on Production Overview (manager, plant head and owner) predicts the plant's output for each of the next **6 working days** (Monday to Saturday). It uses all past entries, not the dashboard filters.
 
-- **Series:** total good output per day. Sundays and holidays have no entries, so they are simply not in the series (never counted as 0). Today is left out because its entries are not complete yet.
+- **Two measures, two tabs:** **standard hours earned** first (good pieces × standard cycle time ÷ 3600, in whole hours) and **good pieces** second. Each gets its own model choice and its own MAPE, shown on its tab. Hours come first because they measure work content: when a 390-second VMC part replaces a 45-second washer, the piece count drops sharply but the hours do not. On the year of synthetic data, the typical error was about ±9% for hours and ±16% for pieces.
+- **Series:** the total per day. Sundays and holidays have no entries, so they are simply not in the series (never counted as 0). Today is left out because its entries are not complete yet.
 - **Abnormal days:** a day below half of the median day (a half-holiday, a shutdown, or a day whose entries were not filled in) is left out of learning and scoring, and listed on the page. Without this, one 150-piece day against a usual 4,800 makes MAPE explode and teaches the model a false drop.
 - **Baseline model:** same weekday last week (next Tuesday = the most recent Tuesday).
 - **Holt-Winters model** (triple exponential smoothing): keeps a *level*, a *trend* (damped, so a short rise is not projected forever) and a *weekly pattern* by weekday. Its settings (alpha, beta, gamma) are chosen by trying 80 combinations and keeping the one that best predicted each next day of the history.
 - **Backtest:** for each of the last 8 weeks (or fewer if there is less data), both models learn only from the days *before* that week, predict it, and are compared with what really happened. No model ever sees the week it is tested on.
 - **MAPE** (mean absolute percentage error) = average of |actual − forecast| ÷ actual, in %. The model with the lower MAPE is shown, and its MAPE is shown as the *typical error*.
 - **Minimum data:** 24 normal working days (3 weeks to learn from and 1 week to test on). Until then the block says how many days there are so far.
-- **Explain this forecast:** Gemini writes 2–3 lines from the computed numbers. It does not forecast anything itself, and its numbers go through the AI number check.
+- **Explain this forecast:** Gemini writes 3–4 lines from both computed forecasts (hours first). It does not forecast anything itself, and its numbers go through the AI number check.
 - **Limits:** festival holidays and planned shutdowns are not known in advance, so the forecast for those days must be checked against the plan. It forecasts the whole plant, not each machine.
 
 ### Plant routing and standard cycle times

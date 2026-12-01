@@ -6,12 +6,28 @@
  *    power, tooling, maintenance, operator wage share);
  *  - material cost per piece and selling price per piece for each part.
  *
+ * A part goes through several operations (OP-10 → OP-20 → OP-30). The same
+ * piece appears in one shift entry per operation, so material and selling
+ * price must be counted ONCE per part, not once per operation:
+ *  - material is bought once: it is counted at the part's FIRST operation;
+ *  - a part is sold once, after its LAST operation: lost sales are counted there.
+ *
  * Measures:
  *  - Scrap cost       = rejected pieces × (material cost + machine time per piece × hour rate)
+ *                       (a scrapped piece always wastes its material, at any operation)
  *  - Downtime cost    = downtime hours (up to the planned hours) × hour rate
- *  - Lost sales value = shortfall pieces × selling price
- *  - Production cost  = planned hours × hour rate + pieces made × material cost
- *  - Cost per good piece = production cost ÷ good pieces
+ *  - Lost sales value = shortfall pieces × selling price, LAST operation only
+ *  - Production cost  = planned hours × hour rate + pieces made × material cost (material at the FIRST operation only)
+ *  - Cost per good piece, two bases:
+ *      'operation_pieces' (machine, part & operation): production cost ÷ good pieces of those entries
+ *                         = what one good piece costs at that stage.
+ *      'finished_parts' (plant, month): a rolled-up unit cost. For each part, add up the cost per good
+ *                         piece of each of its operations (material sits in the first one); then average
+ *                         the parts, weighted by how many finished parts came out of the last operation.
+ *                         Pieces in between operations (work in progress) and operations that run faster
+ *                         than the one before them do not distort it, unlike total cost ÷ finished parts.
+ *                         A part is left out of the average when one of its operations made no good
+ *                         pieces in the period (its unit cost would be incomplete).
  *
  * Downtime cost and lost sales value describe the SAME lost time from two
  * sides (what the idle machine cost vs. what the missing parts would have
@@ -21,11 +37,22 @@
 export interface CostRates {
   hourRateByMachineType: Record<string, number | null>;
   /** job_id -> rates for that part */
-  partRates: Map<number, { material_cost_per_piece: number | null; selling_price_per_piece: number | null }>;
+  partRates: Map<
+    number,
+    {
+      material_cost_per_piece: number | null;
+      selling_price_per_piece: number | null;
+      /** The part's operations in routing order (from its active cycle-time standards). */
+      operation_ids: number[];
+    }
+  >;
 }
+
+export type CostPerPieceBasis = 'finished_parts' | 'operation_pieces';
 
 export interface CostableRecord {
   job_id: number;
+  operation_id: number;
   machine_type: string;
   target_quantity: number;
   good_actual_qty: number;
@@ -47,13 +74,19 @@ export interface CostMetrics {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function calculateCosts(records: CostableRecord[], rates: CostRates): CostMetrics {
+export function calculateCosts(
+  records: CostableRecord[],
+  rates: CostRates,
+  basis: CostPerPieceBasis = 'finished_parts'
+): CostMetrics {
   let scrap = 0;
   let downtime = 0;
   let lostSales = 0;
   let production = 0;
   let good = 0;
   let missing = 0;
+  // job_id -> operation_id -> production cost and good pieces (for the rolled-up unit cost)
+  const byPartOp = new Map<number, Map<number, { cost: number; good: number }>>();
 
   for (const r of records) {
     const hourRate = rates.hourRateByMachineType[r.machine_type] ?? null;
@@ -67,12 +100,40 @@ export function calculateCosts(records: CostableRecord[], rates: CostRates): Cos
     const mat = material ?? 0;
     const plannedMinutes = r.allocated_hours * 60;
     const produced = r.good_actual_qty + r.rejected_qty;
+    // A part with no known routing is treated as a single operation (first and last).
+    const routing = part?.operation_ids.length ? part.operation_ids : [r.operation_id];
+    const isFirst = routing[0] === r.operation_id;
+    const isLast = routing[routing.length - 1] === r.operation_id;
+    const cost = (plannedMinutes / 60) * rate + (isFirst ? produced * mat : 0);
 
     scrap += r.rejected_qty * (mat + (r.cycle_time_seconds / 3600) * rate);
     downtime += (Math.min(r.total_downtime_minutes, plannedMinutes) / 60) * rate;
-    lostSales += Math.max(r.target_quantity - r.good_actual_qty, 0) * (price ?? 0);
-    production += (plannedMinutes / 60) * rate + produced * mat;
+    if (isLast) lostSales += Math.max(r.target_quantity - r.good_actual_qty, 0) * (price ?? 0);
+    production += cost;
     good += r.good_actual_qty;
+    const ops = byPartOp.get(r.job_id) ?? new Map<number, { cost: number; good: number }>();
+    const op = ops.get(r.operation_id) ?? { cost: 0, good: 0 };
+    op.cost += cost;
+    op.good += r.good_actual_qty;
+    ops.set(r.operation_id, op);
+    byPartOp.set(r.job_id, ops);
+  }
+
+  let costPerPiece: number | null = good > 0 ? production / good : null;
+  if (basis === 'finished_parts') {
+    let weighted = 0;
+    let finished = 0;
+    for (const [jobId, ops] of byPartOp) {
+      const ids = rates.partRates.get(jobId)?.operation_ids;
+      const routing = ids?.length ? ids : Array.from(ops.keys());
+      const steps = routing.map((id) => ops.get(id));
+      if (steps.some((st) => !st || st.good <= 0)) continue; // incomplete in this period
+      const unitCost = steps.reduce((sum, st) => sum + st!.cost / st!.good, 0);
+      const finishedParts = steps[steps.length - 1]!.good;
+      weighted += unitCost * finishedParts;
+      finished += finishedParts;
+    }
+    costPerPiece = finished > 0 ? weighted / finished : null;
   }
 
   return {
@@ -80,7 +141,7 @@ export function calculateCosts(records: CostableRecord[], rates: CostRates): Cos
     downtime_cost: round2(downtime),
     lost_sales_value: round2(lostSales),
     production_cost: round2(production),
-    cost_per_good_piece: good > 0 ? round2(production / good) : null,
+    cost_per_good_piece: costPerPiece === null ? null : round2(costPerPiece),
     records_missing_rates: missing,
   };
 }

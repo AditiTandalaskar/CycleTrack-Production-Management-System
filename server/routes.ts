@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { getDb } from './db.ts';
 import { checkRecord, describeFlags } from './dataChecks.ts';
 import { BREAKDOWN_REASON_CODE, buildPareto, calculateReliability } from './calculations.ts';
-import { calculateCosts, type CostRates } from './costs.ts';
+import { calculateCosts, type CostPerPieceBasis, type CostRates } from './costs.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -124,9 +124,33 @@ async function loadCostRates(): Promise<CostRates> {
   const jobs = (await db
     .prepare('SELECT id, material_cost_per_piece, selling_price_per_piece FROM jobs')
     .all()) as Array<{ id: number; material_cost_per_piece: number | null; selling_price_per_piece: number | null }>;
+  // Each part's routing: its operations in order (sort order, then code), from the active standards.
+  const routing = (await db
+    .prepare(
+      `SELECT jos.job_id, jos.operation_id
+       FROM job_operation_standards jos
+       JOIN operations op ON op.id = jos.operation_id
+       WHERE jos.is_active = 1
+       ORDER BY jos.job_id, op.sort_order, op.operation_code`
+    )
+    .all()) as Array<{ job_id: number; operation_id: number }>;
+  const opsByJob = new Map<number, number[]>();
+  for (const r of routing) opsByJob.set(r.job_id, [...(opsByJob.get(r.job_id) ?? []), r.operation_id]);
   return {
     hourRateByMachineType: { CNC: settings.cnc_hour_rate, VMC: settings.vmc_hour_rate },
-    partRates: new Map(jobs.map((j) => [j.id, j])),
+    partRates: new Map(
+      jobs.map((j) => {
+        const ops = opsByJob.get(j.id) ?? [];
+        return [
+          j.id,
+          {
+            material_cost_per_piece: j.material_cost_per_piece === null ? null : Number(j.material_cost_per_piece),
+            selling_price_per_piece: j.selling_price_per_piece === null ? null : Number(j.selling_price_per_piece),
+            operation_ids: ops,
+          },
+        ];
+      })
+    ),
   };
 }
 
@@ -1563,7 +1587,11 @@ export function createApiRouter(): Router {
       let costs = null;
       if (COST_VIEWER_ROLES.includes(req.user!.role)) {
         const rates = await loadCostRates();
-        const byKey = <T,>(keyOf: (r: RawRecordRow) => string, meta: (r: RawRecordRow) => T) => {
+        const byKey = <T,>(
+          keyOf: (r: RawRecordRow) => string,
+          meta: (r: RawRecordRow) => T,
+          basis: CostPerPieceBasis
+        ) => {
           const map = new Map<string, RawRecordRow[]>();
           for (const r of rows) {
             const k = keyOf(r);
@@ -1573,18 +1601,24 @@ export function createApiRouter(): Router {
           }
           return Array.from(map.entries())
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([, group]) => ({ ...meta(group[0]), ...calculateCosts(group, rates) }));
+            .map(([, group]) => ({ ...meta(group[0]), ...calculateCosts(group, rates, basis) }));
         };
         costs = {
           summary: calculateCosts(rows, rates),
-          by_month: byKey((r) => r.production_date.slice(0, 7), (r) => ({ month: r.production_date.slice(0, 7) })),
+          by_month: byKey(
+            (r) => r.production_date.slice(0, 7),
+            (r) => ({ month: r.production_date.slice(0, 7) }),
+            'finished_parts'
+          ),
           by_machine: byKey(
             (r) => r.machine_code,
-            (r) => ({ machine_id: r.machine_id, machine_code: r.machine_code, machine_type: r.machine_type })
+            (r) => ({ machine_id: r.machine_id, machine_code: r.machine_code, machine_type: r.machine_type }),
+            'operation_pieces'
           ),
           by_job_operation: byKey(
             (r) => `${r.job_code}__${r.operation_code}`,
-            (r) => ({ job_code: r.job_code, part_name: r.part_name, operation_code: r.operation_code })
+            (r) => ({ job_code: r.job_code, part_name: r.part_name, operation_code: r.operation_code }),
+            'operation_pieces'
           ),
         };
       }

@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';
 import { apiRequest } from '../api/client.ts';
-import type { ForecastDailyPoint, ForecastExplanation, ForecastPayload } from '../types.ts';
+import type { ForecastBundle, ForecastDailyPoint, ForecastExplanation, ForecastPayload } from '../types.ts';
 import { CheckedText, NumberCheckNote } from './NumberCheck.tsx';
 
 const card = 'bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden';
@@ -13,24 +13,28 @@ function shortDate(date: string): string {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' });
 }
 
-function pcs(n: number) {
-  return n.toLocaleString('en-IN');
+type Measure = 'hours' | 'pieces';
+const UNIT: Record<Measure, string> = { hours: 'h', pieces: 'pcs' };
+const MEASURE_LABEL: Record<Measure, string> = { hours: 'Standard hours earned', pieces: 'Good pieces' };
+
+function fmt(n: number, measure: Measure) {
+  return `${n.toLocaleString('en-IN')} ${UNIT[measure]}`;
 }
 
-function LeftOutNote({ days }: { days: ForecastDailyPoint[] }) {
+function LeftOutNote({ days, measure }: { days: ForecastDailyPoint[]; measure: Measure }) {
   if (days.length === 0) return null;
   const shown = days.slice(-8);
   return (
     <p className={`text-xs ${muted}`}>
       <b>{days.length}</b> {days.length === 1 ? 'day was' : 'days were'} left out because output was below half of a
       normal day (usually a half-holiday, a shutdown or entries not filled in):{' '}
-      {shown.map((d) => `${shortDate(d.date)} (${pcs(d.value)} pcs)`).join(', ')}
+      {shown.map((d) => `${shortDate(d.date)} (${fmt(d.value, measure)})`).join(', ')}
       {days.length > shown.length ? ` and ${days.length - shown.length} earlier` : ''}.
     </p>
   );
 }
 
-function ForecastChart({ data }: { data: Extract<ForecastPayload, { status: 'ok' }> }) {
+function ForecastChart({ data, measure }: { data: Extract<ForecastPayload, { status: 'ok' }>; measure: Measure }) {
   const [hover, setHover] = useState<number | null>(null);
   const points = [
     ...data.history.map((h) => ({ date: h.date, value: h.value, kind: 'actual' as const })),
@@ -45,7 +49,8 @@ function ForecastChart({ data }: { data: Extract<ForecastPayload, { status: 'ok'
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const maxVal = Math.max(1, ...points.map((p) => p.value));
-  const step = maxVal > 2000 ? 1000 : maxVal > 500 ? 250 : 50;
+  // a step that keeps the quarter lines on whole, round numbers
+  const step = maxVal > 2000 ? 1000 : maxVal > 500 ? 200 : maxVal > 100 ? 40 : 8;
   const yMax = Math.ceil(maxVal / step) * step;
   const x = (i: number) => padL + (plotW * i) / Math.max(1, points.length - 1);
   const y = (v: number) => padT + plotH * (1 - v / yMax);
@@ -70,7 +75,7 @@ function ForecastChart({ data }: { data: Extract<ForecastPayload, { status: 'ok'
             <svg width="22" height="6" aria-hidden="true">
               <line x1="0" y1="3" x2="22" y2="3" strokeWidth="2" className="stroke-[#0284C7] dark:stroke-[#38BDF8]" />
             </svg>
-            Actual good output (pcs)
+            Actual ({UNIT[measure]})
           </span>
           <span className="inline-flex items-center gap-1.5">
             <svg width="22" height="6" aria-hidden="true">
@@ -84,16 +89,16 @@ function ForecastChart({ data }: { data: Extract<ForecastPayload, { status: 'ok'
                 className="stroke-[#0B1F3A] dark:stroke-[#E2E8F0]"
               />
             </svg>
-            Forecast (pcs)
+            Forecast ({UNIT[measure]})
           </span>
         </div>
         <div className="font-mono text-[#0B1F3A] dark:text-white min-h-[1rem]">
           {hovered
-            ? `${shortDate(hovered.date)}: ${pcs(hovered.value)} pcs ${hovered.kind === 'forecast' ? '(forecast)' : '(actual)'}`
+            ? `${shortDate(hovered.date)}: ${fmt(hovered.value, measure)} ${hovered.kind === 'forecast' ? '(forecast)' : '(actual)'}`
             : ''}
         </div>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label="Actual and forecast daily good output">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto" role="img" aria-label={`Actual and forecast daily ${MEASURE_LABEL[measure].toLowerCase()}`}>
         {ticks.map((t) => (
           <g key={t}>
             <line x1={padL} y1={y(yMax * t)} x2={W - padR} y2={y(yMax * t)} stroke="currentColor" strokeOpacity="0.12" />
@@ -168,15 +173,101 @@ function ForecastChart({ data }: { data: Extract<ForecastPayload, { status: 'ok'
   );
 }
 
+function NotEnoughData({ data, measure }: { data: Extract<ForecastPayload, { status: 'not_enough_data' }>; measure: Measure }) {
+  return (
+    <div className={`text-sm ${muted}`}>
+      The forecast needs at least <b>{data.working_days_needed}</b> working days of entries (3 weeks to learn from and 1
+      week to test on). There are <b>{data.working_days_available}</b> so far.
+      <div className="mt-2">
+        <LeftOutNote days={data.days_left_out} measure={measure} />
+      </div>
+    </div>
+  );
+}
+
+function Tile({ label, children, detail }: { label: string; children: ReactNode; detail: string }) {
+  return (
+    <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
+      <div className={`text-xs font-medium ${muted}`}>{label}</div>
+      <div className="mt-1 text-[#0B1F3A] dark:text-white">{children}</div>
+      <div className={`mt-1 text-xs ${muted}`}>{detail}</div>
+    </div>
+  );
+}
+
+function MeasureView({ data, measure }: { data: ForecastPayload; measure: Measure }) {
+  if (data.status !== 'ok') return <NotEnoughData data={data} measure={measure} />;
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Tile label="Model used" detail="Lower backtest error wins">
+          <span className="text-base font-bold">{MODEL_LABEL[data.chosen_model]}</span>
+        </Tile>
+        <Tile label="Typical error" detail="Average miss per day in the backtest">
+          <span className="text-xl font-bold font-mono tabular-nums">
+            {data.typical_error_percent === null ? '–' : `±${data.typical_error_percent}%`}
+          </span>
+        </Tile>
+        <Tile label="Backtest MAPE" detail="Lower is better">
+          <span className="text-sm font-mono tabular-nums">
+            Holt-Winters {data.backtest.holt_winters_mape ?? '–'}%
+            <br />
+            Baseline {data.backtest.baseline_mape ?? '–'}%
+          </span>
+        </Tile>
+        <Tile
+          label="Tested on"
+          detail={`${data.backtest.days_tested} working days, from ${data.working_days_available} normal days of history`}
+        >
+          <span className="text-xl font-bold font-mono tabular-nums">{data.backtest.weeks_tested} weeks</span>
+        </Tile>
+      </div>
+
+      <ForecastChart data={data} measure={measure} />
+
+      <div className="overflow-x-auto border border-[#DCE7F3] dark:border-[#1A3152] rounded-lg">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
+              <th className="py-2.5 px-4">Day</th>
+              <th className="py-2.5 px-3 text-right">Forecast ({UNIT[measure]})</th>
+              <th className="py-2.5 px-3 text-right">Holt-Winters</th>
+              <th className="py-2.5 px-4 text-right">Same weekday last week</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+            {data.forecast.map((f) => (
+              <tr key={f.date}>
+                <td className="py-2 px-4 font-mono text-xs">
+                  {f.weekday} {shortDate(f.date)}
+                </td>
+                <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{fmt(f.forecast, measure)}</td>
+                <td className={`py-2 px-3 text-right font-mono tabular-nums ${muted}`}>{fmt(f.holt_winters, measure)}</td>
+                <td className={`py-2 px-4 text-right font-mono tabular-nums ${muted}`}>{fmt(f.baseline, measure)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <LeftOutNote days={data.days_left_out} measure={measure} />
+    </div>
+  );
+}
+
+function errorLabel(data: ForecastPayload): string {
+  return data.status === 'ok' && data.typical_error_percent !== null ? ` · ±${data.typical_error_percent}%` : '';
+}
+
 export function ForecastPanel() {
-  const [data, setData] = useState<ForecastPayload | null>(null);
+  const [data, setData] = useState<ForecastBundle | null>(null);
+  const [measure, setMeasure] = useState<Measure>('hours');
   const [error, setError] = useState('');
   const [explaining, setExplaining] = useState(false);
   const [explanation, setExplanation] = useState<ForecastExplanation | null>(null);
   const [explainError, setExplainError] = useState('');
 
   useEffect(() => {
-    apiRequest<ForecastPayload>('/api/forecast')
+    apiRequest<ForecastBundle>('/api/forecast')
       .then(setData)
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load the forecast.'));
   }, []);
@@ -193,18 +284,22 @@ export function ForecastPanel() {
     }
   }
 
+  const bothOk = data?.hours.status === 'ok' && data?.pieces.status === 'ok';
+
   return (
     <section className={card}>
       <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152] flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-3xl">
           <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Output Forecast (Next 6 Working Days)</h3>
           <p className={`text-xs mt-0.5 ${muted}`}>
-            Expected plant-wide good output for each working day (Mon–Sat), from all past entries; it does not follow
-            the filters above. Two models are tested on past weeks they had not seen, and the one with the lower MAPE
-            (mean absolute percentage error: how far off it was on average) is used.
+            Expected plant-wide output for each working day (Mon–Sat), from all past entries; it does not follow the
+            filters above. <b>Standard hours earned</b> (good pieces × standard cycle time) is the main measure: it
+            stays steady when long and short jobs swap. <b>Good pieces</b> is easier to read but moves with the job mix,
+            so its error is larger. For each, two models are tested on past weeks they had not seen, and the one with
+            the lower MAPE (mean absolute percentage error: how far off it was on average) is used.
           </p>
         </div>
-        {data?.status === 'ok' && (
+        {bothOk && (
           <button
             type="button"
             onClick={explain}
@@ -220,83 +315,37 @@ export function ForecastPanel() {
       {error && <div className={`p-6 text-sm ${muted}`}>{error}</div>}
       {!data && !error && <div className={`p-6 text-sm ${muted}`}>Loading forecast…</div>}
 
-      {data?.status === 'not_enough_data' && (
-        <div className={`p-6 text-sm ${muted}`}>
-          The forecast needs at least <b>{data.working_days_needed}</b> working days of entries (3 weeks to learn from
-          and 1 week to test on). There are <b>{data.working_days_available}</b> so far.
-          <div className="mt-2">
-            <LeftOutNote days={data.days_left_out} />
-          </div>
-        </div>
-      )}
-
-      {data?.status === 'ok' && (
+      {data && (
         <div className="p-6 space-y-5">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
-              <div className={`text-xs font-medium ${muted}`}>Model used</div>
-              <div className="mt-1 text-base font-bold text-[#0B1F3A] dark:text-white">{MODEL_LABEL[data.chosen_model]}</div>
-              <div className={`mt-1 text-xs ${muted}`}>Lower backtest error wins</div>
-            </div>
-            <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
-              <div className={`text-xs font-medium ${muted}`}>Typical error</div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#0B1F3A] dark:text-white">
-                {data.typical_error_percent === null ? '–' : `±${data.typical_error_percent}%`}
-              </div>
-              <div className={`mt-1 text-xs ${muted}`}>Average miss per day in the backtest</div>
-            </div>
-            <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
-              <div className={`text-xs font-medium ${muted}`}>Backtest MAPE</div>
-              <div className="mt-1 text-sm font-mono tabular-nums text-[#0B1F3A] dark:text-white">
-                Holt-Winters {data.backtest.holt_winters_mape ?? '–'}%
-                <br />
-                Baseline {data.backtest.baseline_mape ?? '–'}%
-              </div>
-              <div className={`mt-1 text-xs ${muted}`}>Lower is better</div>
-            </div>
-            <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
-              <div className={`text-xs font-medium ${muted}`}>Tested on</div>
-              <div className="mt-1 text-xl font-bold font-mono tabular-nums text-[#0B1F3A] dark:text-white">
-                {data.backtest.weeks_tested} weeks
-              </div>
-              <div className={`mt-1 text-xs ${muted}`}>
-                {data.backtest.days_tested} working days, from {data.working_days_available} normal days of history
-              </div>
-            </div>
+          <div role="tablist" aria-label="Forecast measure" className="inline-flex rounded-lg border border-[#DCE7F3] dark:border-[#1A3152] p-1 gap-1">
+            {(['hours', 'pieces'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={measure === m}
+                onClick={() => setMeasure(m)}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold ${
+                  measure === m
+                    ? 'bg-[#0B1F3A] text-white dark:bg-[#E2E8F0] dark:text-[#0B1F3A]'
+                    : 'text-[#3E5673] dark:text-[#B4C8E0] hover:bg-[#F4F8FC] dark:hover:bg-[#09182D]'
+                }`}
+              >
+                {MEASURE_LABEL[m]}
+                <span className="font-mono font-normal">{errorLabel(data[m])}</span>
+              </button>
+            ))}
           </div>
 
-          <ForecastChart data={data} />
+          <MeasureView data={data[measure]} measure={measure} />
 
-          <div className="overflow-x-auto border border-[#DCE7F3] dark:border-[#1A3152] rounded-lg">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-[#DCE7F3] dark:border-[#1A3152] text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6] bg-[#F4F8FC] dark:bg-[#09182D]">
-                  <th className="py-2.5 px-4">Day</th>
-                  <th className="py-2.5 px-3 text-right">Forecast (pcs)</th>
-                  <th className="py-2.5 px-3 text-right">Holt-Winters</th>
-                  <th className="py-2.5 px-4 text-right">Same weekday last week</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
-                {data.forecast.map((f) => (
-                  <tr key={f.date}>
-                    <td className="py-2 px-4 font-mono text-xs">
-                      {f.weekday} {shortDate(f.date)}
-                    </td>
-                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold">{pcs(f.forecast)}</td>
-                    <td className={`py-2 px-3 text-right font-mono tabular-nums ${muted}`}>{pcs(f.holt_winters)}</td>
-                    <td className={`py-2 px-4 text-right font-mono tabular-nums ${muted}`}>{pcs(f.baseline)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <LeftOutNote days={data.days_left_out} />
-          <p className={`text-xs ${muted}`}>
-            Holt-Winters learns the usual level, whether output is rising or falling, and the weekly pattern. Festival
-            holidays and planned shutdowns are not known in advance, so check the forecast against the plan for those
-            days.
-          </p>
+          {data[measure].status === 'ok' && (
+            <p className={`text-xs ${muted}`}>
+              Holt-Winters learns the usual level, whether output is rising or falling, and the weekly pattern. Festival
+              holidays and planned shutdowns are not known in advance, so check the forecast against the plan for those
+              days.
+            </p>
+          )}
 
           {explainError && (
             <div role="alert" className="p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-sm text-red-800 dark:text-red-200">
@@ -306,7 +355,7 @@ export function ForecastPanel() {
           {explanation && (
             <div className="space-y-3 p-4 rounded-lg border border-[#DCE7F3] dark:border-[#1A3152] bg-[#F4F8FC]/60 dark:bg-[#09182D]">
               <div className="text-xs font-semibold text-[#556F8C] dark:text-[#9FB8D6]">
-                AI explanation (Gemini explains the numbers above; it does not make its own forecast)
+                AI explanation (Gemini explains the numbers in both forecasts; it does not make its own forecast)
               </div>
               <NumberCheckNote check={explanation.number_check} sections="explanation" />
               <ul className="space-y-1.5 text-sm text-[#0B1F3A] dark:text-[#E2E8F0]">

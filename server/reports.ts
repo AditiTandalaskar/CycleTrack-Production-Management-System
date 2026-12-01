@@ -1118,23 +1118,42 @@ export async function generateMonthlyAiReport(
   }
 }
 
-/** Plant-wide good output per completed day, and the forecast built from it. */
-export async function loadForecast(): Promise<ForecastResult> {
+/**
+ * The forecast for two measures of plant output, per completed day:
+ *  - hours: standard hours earned = Σ good pieces × standard cycle time ÷ 3600. Shown first, because it
+ *    does not jump when the job mix changes (a 390 s VMC part and a 45 s CNC part count by their work content).
+ *  - pieces: good pieces. Easy to read, but less predictable when long and short jobs swap.
+ * Each measure gets its own model choice and its own MAPE.
+ */
+export interface ForecastBundle {
+  hours: ForecastResult;
+  pieces: ForecastResult;
+}
+
+export async function loadForecast(): Promise<ForecastBundle> {
   const db = getDb();
   const lastCompleted = addDays(getPlantTodayDate(), -1);
   const rows = (await db
     .prepare(
-      `SELECT production_date AS date, SUM(good_actual_qty) AS value
+      `SELECT production_date AS date,
+              SUM(good_actual_qty) AS pieces,
+              SUM(good_actual_qty * cycle_time_seconds) / 3600 AS hours
        FROM production_records
        WHERE production_date <= ?
        GROUP BY production_date
        ORDER BY production_date ASC`
     )
-    .all(lastCompleted)) as Array<{ date: string; value: number | string }>;
-  return buildForecast(
-    rows.map((r) => ({ date: r.date, value: Number(r.value) })),
-    lastCompleted
-  );
+    .all(lastCompleted)) as Array<{ date: string; pieces: number | string; hours: number | string }>;
+  return {
+    hours: buildForecast(
+      rows.map((r) => ({ date: r.date, value: Math.round(Number(r.hours)) })), // whole hours, like the forecast
+      lastCompleted
+    ),
+    pieces: buildForecast(
+      rows.map((r) => ({ date: r.date, value: Number(r.pieces) })),
+      lastCompleted
+    ),
+  };
 }
 
 export interface ForecastExplanation {
@@ -1145,24 +1164,29 @@ export interface ForecastExplanation {
 
 /** Gemini explains the forecast in plain words. It does not predict anything itself. */
 export async function explainForecast(actorUserId: number): Promise<ForecastExplanation> {
-  const forecast = await loadForecast();
-  if (forecast.status !== 'ok') {
+  const bundle = await loadForecast();
+  const forecast = bundle.hours;
+  if (forecast.status !== 'ok' || bundle.pieces.status !== 'ok') {
+    const f = forecast.status !== 'ok' ? forecast : bundle.pieces;
     throw new ReportError(
       400,
-      `The forecast needs at least ${forecast.working_days_needed} working days of entries; there are ${forecast.working_days_available}.`
+      `The forecast needs at least ${f.working_days_needed} working days of entries; there are ${f.working_days_available}.`
     );
   }
+  const forJson = (f: typeof forecast) => ({ ...f, history: f.history.slice(-12) });
+  const sent = { standard_hours_earned: forJson(forecast), good_pieces: forJson(bundle.pieces) };
   const ai = getGeminiClient();
   const prompt = [
     'Explain this 6-working-day output forecast for Plant 1 (8 CNC + 2 VMC) to the plant owner and managers.',
+    'There are two forecasts: "standard_hours_earned" (good pieces × standard cycle time, in hours: the main one, steady when the job mix changes) and "good_pieces" (piece count: changes with the job mix, so less certain).',
     'Strict rules:',
     '- The forecast is already calculated. Do NOT make your own prediction or change any number.',
     '- Use ONLY numbers that appear in the JSON. Do not calculate new numbers (totals, averages, % changes). Every number you write is checked against the JSON.',
-    '- Write 2 or 3 short plain-English lines: which model was chosen and why (its backtest error vs the baseline), what the next days look like (highest and lowest day), and how much to trust it (typical error).',
+    '- Write 3 or 4 short plain-English lines: for standard hours earned, which model was chosen and why (its backtest error vs the baseline), what the next days look like (highest and lowest day) and how much to trust it (typical error); then one line on the good pieces forecast and its typical error.',
     '- "baseline" means the same weekday last week; "holt_winters" learns level, trend and the weekly pattern; MAPE is the average % error in the backtest.',
     '',
     'Forecast JSON:',
-    JSON.stringify({ ...forecast, history: forecast.history.slice(-12) }, null, 2),
+    JSON.stringify(sent, null, 2),
   ].join('\n');
 
   let lines: string[];
@@ -1175,7 +1199,7 @@ export async function explainForecast(actorUserId: number): Promise<ForecastExpl
       responseSchema: {
         type: Type.OBJECT,
         properties: {
-          lines: { type: Type.ARRAY, items: { type: Type.STRING }, description: '2 or 3 short sentences.' },
+          lines: { type: Type.ARRAY, items: { type: Type.STRING }, description: '3 or 4 short sentences.' },
         },
         required: ['lines'],
       },
@@ -1190,7 +1214,7 @@ export async function explainForecast(actorUserId: number): Promise<ForecastExpl
     throw mapGeminiError(err);
   }
 
-  const number_check = checkReportNumbers(lines, forecast);
+  const number_check = checkReportNumbers(lines, sent);
   const db = getDb();
   await db
     .prepare(
@@ -1201,7 +1225,8 @@ export async function explainForecast(actorUserId: number): Promise<ForecastExpl
       actorUserId,
       JSON.stringify({
         model: modelUsed,
-        chosen_model: forecast.chosen_model,
+        chosen_model_hours: forecast.chosen_model,
+        chosen_model_pieces: bundle.pieces.chosen_model,
         numbers_checked: number_check.numbers_checked,
         numbers_not_found: number_check.unmatched.length,
       }),
