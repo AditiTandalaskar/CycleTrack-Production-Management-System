@@ -48,6 +48,14 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Generator: parts flow through the routing, realistic prices (PR #24)**
+- **Problem:** each machine of a CNC pair ran a full shift on its own operation, so OP-20 (usually faster) often made about twice as many pieces as OP-10 had fed it. Example: FRD-04 in January, 6,013 at OP-10 and 11,289 at OP-20. That is impossible on a real floor.
+- **First fix:** work in progress between operations, so a later operation can only machine pieces the earlier one has made, and idle time is logged as No Load "Waiting for parts from OP-10". This was correct but harsh: OP-20 machines then stood idle 23–44% of the time, and efficiency fell to 54%.
+- **Final fix:** line balancing, as a supervisor would do it. A starved OP-20 machine runs OP-20 for the hours its waiting pieces need, then OP-10 of the same part, recorded as split-shift allocations. VMC planning favours parts that are running low. CNC waiting fell to about 1% and efficiency is about 71.5%.
+- **Sample prices recalculated** from each part's actual cost in the generated year: the earlier prices assumed full-speed machines and gave margins of only 3–8%, with two parts at a loss. Margins are now 16–28%. An **April 2026 rate revision** (machine hour rates and four prices) exercises the rate history.
+- Split shifts now share a power cut by their hours, and a part's stops never exceed its own hours, so no false "downtime over productive time" flags.
+- 2 new Python tests (19 in all): no operation ever machines more pieces than the previous one made, and line balancing keeps CNC waiting under 3%. Planted counting mistakes record how many pieces were over-counted, so they never pass on as real pieces.
+
 **Cost rates by month (PR #23)**
 - **Problem:** there was one current price per part. When the owner changed a price, every past month was re-valued at the new price, so last month's output value, margins and lost sales changed without anyone noticing.
 - **Considered:** making the owner re-enter all rates every month. Rejected, because a forgotten month would show ₹0 and re-typing 20 numbers a month invites typing mistakes.
@@ -138,7 +146,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [x] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [x] Automated tests for the calculations, costs and the forecast (91 TypeScript + 17 Python tests, run on every pull request)
+- [x] Automated tests for the calculations, costs and the forecast (91 TypeScript + 19 Python tests, run on every pull request)
 - [x] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -378,7 +386,10 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 
 **What it models**
 - **Calendar:** 1 Dec 2025 to 30 Nov 2026 (or the 365 days ending yesterday). Two 12-hour shifts, Monday to Saturday. Off on Sundays and Maharashtra holidays (Christmas, Republic Day, Holi, Gudi Padwa, Maharashtra Day, Independence Day, Ganesh Chaturthi, Dussehra) and a Diwali shutdown on 8–11 Nov 2026.
-- **Routing:** CNC pairs (1-2, 3-4, 5-6, 7-8) run OP-10 and OP-20 of the same part; VMC-1 and VMC-2 run OP-30 of MMF-02, PCP-05, SSS-08 and ESD-09. Each machine changes job every 1–3 weeks, with a setup stop and a first-piece QC wait. About 4% of CNC shifts are split between two jobs by a supervisor.
+- **Routing:** CNC pairs (1-2, 3-4, 5-6, 7-8) run OP-10 and OP-20 of the same part; VMC-1 and VMC-2 run OP-30 of MMF-02, PCP-05, SSS-08 and ESD-09. Each machine changes job every 1–3 weeks, with a setup stop and a first-piece QC wait. About 4% of CNC shifts are split between two jobs by a supervisor for an urgent order.
+- **Parts flow through the routing:** OP-20 can only machine pieces OP-10 has already made, and OP-30 only pieces from OP-20. Pieces waiting between operations are work in progress. When a later operation runs out of them, the rest of its shift is logged as **No Load** with the note "Waiting for parts from OP-10".
+- **Line balancing:** OP-20 is usually faster than OP-10, so its machine would often wait. The supervisor splits that shift instead: OP-20 until the waiting pieces are done, then the same part's OP-10 for the remaining hours, with a short changeover. These are the "Balancing OP-10 / OP-20" split-shift allocations, about 7 a day. The CNC machines wait for parts only about 1% of their time.
+- **Planning for the VMCs:** a VMC takes the OP-30 part with the most pieces waiting. When a VMC part runs low, the next CNC job change prefers it, and a CNC pair does not start a VMC part that already has more than 3,000 pieces waiting. The VMCs still wait for parts 5–8% of their time, which is realistic for the slowest machines.
 - **People:** two teams of 7 operators swap Day and Night every week; each operator has a fixed station and a personal speed (96–102%). op13 joins on 2 Mar 2026 and op14 on 6 Jul 2026; new joiners start at about 78% speed and approach full speed within two months.
 - **Output:** run time × 60 ÷ standard cycle time × a speed factor (operator, learning curve, night shift 5% slower, tool wear, ±3% shift-to-shift variation).
 - **Stoppages:** tool changes (more likely as the tool wears), job setups, monthly maintenance, rare long breakdowns, plant-wide power cuts (load shedding), "no load" when demand is low, and "other" with a note.
@@ -390,16 +401,16 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 - **Bad insert batch on CNC-3 and CNC-4, 15–27 June:** rejects of 7–10%, and one shift at 24% that is flagged.
 - **Counting mistakes and empty entries:** a few entries above 120% of target or with no numbers. Older ones are already checked by a supervisor (with a note); the two most recent wait on **Entries to Check**.
 
-**Result (seed 2026):** about 6,200 entries; OEE about 74% (Availability 90% × Performance 84% × Quality 98%); production efficiency about 74%; reject rate about 2.1%; the biggest downtime causes are no load, power cuts and tool changes.
+**Result (seed 2026):** about 7,300 entries and 2,500 split-shift allocations; OEE about 72% (Availability 88% × Performance 84% × Quality 98%); production efficiency about 71.5%; reject rate about 2.2%. The biggest downtime causes are no load (low demand and waiting for parts), job setups and changeovers, tool changes and power cuts. Margins are 16–28% per part, and monthly output value is ₹79 lakh to ₹1.17 crore (highest in the pre-Diwali October rush).
 
 **Sample cost rates (assumptions, not real prices).** The generator sets these from the batch's first month, only for a machine type or part that has no rate at all; deleting the batch removes them unless the owner has changed them:
 
 | Rate | Value |
 |---|---|
-| CNC machine hour | ₹650 |
-| VMC machine hour | ₹900 |
-| Material / selling price per piece | THF-01 ₹120 / ₹200 · MMF-02 ₹95 / ₹225 · PBW-03 ₹22 / ₹60 · FRD-04 ₹140 / ₹185 · PCP-05 ₹110 / ₹270 · GFS-06 ₹160 / ₹240 · HSR-07 ₹260 / ₹350 · SSS-08 ₹75 / ₹175 · ESD-09 ₹210 / ₹415 |
+| CNC machine hour | ₹650, then ₹690 from Apr 2026 |
+| VMC machine hour | ₹900, then ₹950 from Apr 2026 |
+| Material / selling price per piece | THF-01 ₹120 / ₹230 (₹240 from Apr 2026) · MMF-02 ₹95 / ₹295 · PBW-03 ₹22 / ₹72 (₹75 from Apr 2026) · FRD-04 ₹140 / ₹215 (₹225 from Apr 2026) · PCP-05 ₹110 / ₹350 · GFS-06 ₹160 / ₹280 · HSR-07 ₹260 / ₹405 · SSS-08 ₹75 / ₹225 (₹235 from Apr 2026) · ESD-09 ₹210 / ₹535 |
 
-Selling price ≈ material + about ₹1,100 per standard machining hour of all the part's operations (machine cost plus margin).
+The prices were set from each part's actual cost to make in the generated year (all its operations at the machine hour rates, plus material), for margins of about 14–26%. The April 2026 revision (power tariff up, four customer price increases) shows the "effective from" rate history in the Cost Rates form.
 
 **Limits:** synthetic entries have no audit-log rows and no correction requests; the same seed always gives the same data.

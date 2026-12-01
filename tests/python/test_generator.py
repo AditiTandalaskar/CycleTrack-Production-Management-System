@@ -140,10 +140,36 @@ class GeneratedYear(unittest.TestCase):
         self.assertGreaterEqual(len(waiting), 2)
         self.assertTrue(all(e.production_date > END - timedelta(days=10) for e in waiting))
 
-    def test_pre_diwali_has_no_idle_machines(self):
+    def test_pre_diwali_has_no_idle_machines_for_lack_of_orders(self):
+        # (waiting for parts from the previous operation is a flow stop, not a lack of orders)
         start, end = g.PRE_DIWALI
-        idle = [e for e in ENTRIES if start <= e.production_date <= end and any(s.reason == "NO_LOAD" for s in e.stops)]
+        idle = [
+            e for e in ENTRIES
+            if start <= e.production_date <= end
+            and any(s.reason == "NO_LOAD" and not s.note.startswith("Waiting for parts") for s in e.stops)
+        ]
         self.assertEqual(idle, [])
+
+    def test_a_later_operation_never_machines_more_than_the_earlier_one_made(self):
+        # Walk through the year in shift order; at every point, pieces put into OP-20 (good + rejected)
+        # can not exceed good pieces that came out of OP-10 so far (same for OP-30 from OP-20).
+        order = {"OP-10": 0, "OP-20": 1, "OP-30": 2}
+        made = defaultdict(int)  # (job, operation) -> good pieces out so far
+        used = defaultdict(int)  # (job, operation) -> pieces put into this operation so far
+        for e in sorted(ENTRIES, key=lambda e: (e.production_date, e.shift != "DAY", order[e.operation])):
+            if e.operation != "OP-10":
+                prev = {"OP-20": "OP-10", "OP-30": "OP-20"}[e.operation]
+                used[(e.job, e.operation)] += e.good + e.rejected
+                self.assertLessEqual(used[(e.job, e.operation)], made[(e.job, prev)], e)
+            # pieces over-counted by mistake (planted) were never really made
+            made[(e.job, e.operation)] += e.good - e.over_counted
+
+    def test_line_balancing_keeps_cnc_machines_busy(self):
+        # OP-20 machines switch to OP-10 instead of waiting: under 3% of CNC time waits for parts
+        cnc = [e for e in ENTRIES if e.machine.startswith("CNC")]
+        waiting = sum(s.minutes for e in cnc for s in e.stops if s.note.startswith("Waiting for parts"))
+        self.assertLess(waiting / sum(e.allocated_hours * 60 for e in cnc), 0.03)
+        self.assertTrue(any(a.note == "Balancing OP-10 / OP-20" for a in ALLOCATIONS))
 
 
 if __name__ == "__main__":

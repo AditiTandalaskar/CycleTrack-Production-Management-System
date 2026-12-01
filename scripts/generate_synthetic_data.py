@@ -14,6 +14,12 @@ The data is made by a model of the shop floor, not copied from anywhere:
   - shift output = run time x 60 / standard cycle time x a speed factor, where
     the speed depends on the operator, night shift (slower), the operator's
     learning curve (new joiners) and tool wear;
+  - parts flow through the routing: OP-20 can only machine pieces OP-10 has
+    already made (and OP-30 only pieces from OP-20). Pieces waiting between
+    operations are work in progress; when a later operation runs out of them,
+    the rest of its shift is logged as "no load: waiting for parts";
+  - line balancing: when OP-20 would run out of parts, the supervisor splits the
+    shift (OP-20 for the waiting pieces, then OP-10 of the same part);
   - stoppages per shift: tool changes (more likely as the tool wears), job
     setups, monthly maintenance, rare long breakdowns, plant-wide power cuts,
     "no load" when demand is low, and "other" with a note;
@@ -31,6 +37,7 @@ synthetic_batches / synthetic_batch_rows, so it can be removed cleanly.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
 import math
 import random
@@ -229,6 +236,8 @@ class Entry:
     flags: list[str] = field(default_factory=list)
     reviewed_by: str | None = None
     review_note: str | None = None
+    # Pieces written above what was really made (a planted counting mistake); they never reach the next operation.
+    over_counted: int = 0
 
     @property
     def downtime(self) -> int:
@@ -244,6 +253,7 @@ class Allocation:
     operation: str
     hours: float
     supervisor: str
+    note: str = "Urgent order split"
 
 
 @dataclass
@@ -256,16 +266,49 @@ class MachineState:
     just_changed: bool = True
 
 
-def pick_cnc_job(rng: random.Random, standards: dict, current: str | None) -> str:
+# A VMC part whose pieces already waiting for OP-30 exceed this is not started again on a CNC pair
+# (the planner does not pile up stock in front of the slower VMCs).
+MAX_WIP_BEFORE_VMC = 3000
+
+
+# Below this many pieces waiting for OP-30, the planner tries to start that part on a free CNC pair
+# so the VMCs are not left without work.
+LOW_WIP_BEFORE_VMC = 800
+
+
+def pick_cnc_job(
+    rng: random.Random, standards: dict, current: str | None, wip: dict | None = None, running: set | None = None
+) -> str:
     jobs = sorted({j for (j, op) in standards if op == "OP-10" and (j, "OP-20") in standards})
-    choices = [j for j in jobs if j != current] or jobs
+    wip = wip or {}
+    running = running or set()
+    vmc_jobs = sorted({j for (j, op) in standards if op == "OP-30"})
+    short = [j for j in vmc_jobs if j != current and j not in running and wip.get((j, "OP-30"), 0) < LOW_WIP_BEFORE_VMC]
+    if short and rng.random() < 0.7:
+        return rng.choice(short)
+    choices = [
+        j for j in jobs
+        if j != current and wip.get((j, "OP-30"), 0) <= MAX_WIP_BEFORE_VMC
+    ] or [j for j in jobs if j != current] or jobs
     return rng.choice(choices)
 
 
-def pick_vmc_job(rng: random.Random, standards: dict, current: str | None, other: str | None) -> str:
+def pick_vmc_job(rng: random.Random, standards: dict, current: str | None, other: str | None, wip: dict | None = None) -> str:
+    """The planner gives a VMC the OP-30 part with the most pieces waiting for it."""
     jobs = sorted({j for (j, op) in standards if op == "OP-30"})
     choices = [j for j in jobs if j not in (current, other)] or jobs
+    wip = wip or {}
+    most = max(wip.get((j, "OP-30"), 0) for j in choices)
+    if most > 0:
+        choices = [j for j in choices if wip.get((j, "OP-30"), 0) == most]
     return rng.choice(choices)
+
+
+def previous_operation(standards: dict, job: str, operation: str) -> str | None:
+    """The operation before this one in the part's routing (OP-20 -> OP-10), or None for the first."""
+    ops = sorted(op for (j, op) in standards if j == job)
+    i = ops.index(operation)
+    return ops[i - 1] if i > 0 else None
 
 
 def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed: int = 2026) -> tuple[list[Entry], list[Allocation]]:
@@ -277,6 +320,8 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
     entries: list[Entry] = []
     allocations: list[Allocation] = []
 
+    # Work in progress: (job, operation) -> good pieces from the previous operation waiting for this one.
+    wip: dict[tuple[str, str], int] = defaultdict(int)
     state: dict[str, MachineState] = {}
     for a, b in CNC_PAIRS:
         job = pick_cnc_job(rng, standards, None)
@@ -299,14 +344,15 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
             # Job changes happen at the start of a working day.
             for a, b in CNC_PAIRS:
                 if state[a].days_left <= 0:
-                    job = pick_cnc_job(rng, standards, state[a].job)
+                    running = {state[x].job for x, _ in CNC_PAIRS if x != a}
+                    job = pick_cnc_job(rng, standards, state[a].job, wip, running)
                     days = rng.randint(6, 18)
                     state[a] = MachineState(job, "OP-10", days, tool_life=state[a].tool_life)
                     state[b] = MachineState(job, "OP-20", days, tool_life=state[b].tool_life)
             for m in VMC_MACHINES:
                 if state[m].days_left <= 0:
                     other = state["VMC-2" if m == "VMC-1" else "VMC-1"].job
-                    state[m] = MachineState(pick_vmc_job(rng, standards, state[m].job, other), "OP-30", rng.randint(6, 18))
+                    state[m] = MachineState(pick_vmc_job(rng, standards, state[m].job, other, wip), "OP-30", rng.randint(6, 18))
 
             pre_diwali = in_range(d, PRE_DIWALI)
             post_diwali = in_range(d, POST_DIWALI)
@@ -314,7 +360,8 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
             for shift in shifts:
                 # Load shedding / grid trips hit the whole plant at once.
                 power_cut = rng.randint(30, 150) if rng.random() < 0.10 else 0
-                for machine, ms in state.items():
+                # Machines in routing order, so pieces made at OP-10 this shift can go on to OP-20.
+                for machine, ms in sorted(state.items(), key=lambda kv: (kv[1].operation, kv[0])):
                     op = operator_for(d, shift, machine)
                     cycle = standards[(ms.job, ms.operation)]
                     # Occasionally a supervisor splits the 8 productive hours between two jobs.
@@ -325,13 +372,33 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
                         and rng.random() < 0.035
                     )
                     plan: list[tuple[str, str, float, bool]] = []
-                    if split:
+                    # Line balancing: OP-20 is usually faster than OP-10. When the pieces waiting for it would
+                    # last only part of the shift, the supervisor splits the shift: OP-20 until they are done,
+                    # then the same part's OP-10 for the remaining hours (fills the buffer for the next shift).
+                    balance_hours = None
+                    if machine.startswith("CNC") and ms.operation == "OP-20" and not split:
+                        per_hour = 3600 / cycle * 0.85
+                        hours_of_work = wip[(ms.job, "OP-20")] / per_hour
+                        if hours_of_work < PLANNED_HOURS - 1:
+                            balance_hours = 0 if hours_of_work < 0.5 else min(max(round(hours_of_work), 1), PLANNED_HOURS - 1)
+                    if balance_hours == 0:
+                        # Hardly anything waiting (e.g. the day the pair starts a new part): OP-10 all shift.
+                        plan = [(ms.job, "OP-10", PLANNED_HOURS, ms.just_changed)]
+                    elif balance_hours is not None:
+                        plan = [
+                            (ms.job, "OP-20", balance_hours, ms.just_changed),
+                            (ms.job, "OP-10", PLANNED_HOURS - balance_hours, False),
+                        ]
+                        sup = "sup01" if shift == "DAY" else "sup02"
+                        for job, oper, hours, _ in plan:
+                            allocations.append(Allocation(d, shift, machine, job, oper, hours, sup, "Balancing OP-10 / OP-20"))
+                    elif split:
                         first = rng.choice([3, 4, 5])
-                        other_job = pick_cnc_job(rng, standards, ms.job)
+                        other_job = pick_cnc_job(rng, standards, ms.job, wip)
                         plan = [(ms.job, ms.operation, first, False), (other_job, ms.operation, PLANNED_HOURS - first, True)]
                         sup = "sup01" if shift == "DAY" else "sup02"
                         for job, oper, hours, _ in plan:
-                            allocations.append(Allocation(d, shift, machine, job, oper, hours, sup))
+                            allocations.append(Allocation(d, shift, machine, job, oper, hours, sup, "Urgent order split"))
                     else:
                         plan = [(ms.job, ms.operation, PLANNED_HOURS, ms.just_changed)]
 
@@ -340,11 +407,16 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
                         planned = hours * 60
                         stops: list[Stop] = []
                         share = hours / PLANNED_HOURS
+                        if balance_hours and part_idx == 1:
+                            stops.append(Stop("NEW_JOB_SETUP", rng.randint(15, 30), "Changeover from OP-20 to OP-10"))
                         if setup:
                             stops.append(Stop("NEW_JOB_SETUP", rng.randint(60, 150)))
                             stops.append(Stop("OTHER", rng.randint(20, 45), "Waiting for first-piece approval from QC"))
-                        if power_cut and part_idx == 0:
-                            stops.append(Stop("POWER_OFF", power_cut))
+                        if power_cut:
+                            # A power cut hits the whole shift; in a split shift each part gets its share.
+                            cut = round(power_cut * share)
+                            if cut > 0:
+                                stops.append(Stop("POWER_OFF", cut))
                         wear = min(1.0, ms.parts_since_tool_change / ms.tool_life)
                         if rng.random() < (0.2 + 0.6 * wear) * share:
                             stops.append(Stop("TOOL_CHANGE", rng.randint(15, 40)))
@@ -371,10 +443,17 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
                         if rng.random() < 0.06 * share:
                             stops.append(Stop("OTHER", rng.randint(15, 45), rng.choice(OTHER_NOTES)))
 
+                        # In a split shift, a part's stops can not be longer than the hours given to it.
+                        limit = SHIFT_MINUTES if len(plan) == 1 else planned
                         downtime = sum(s.minutes for s in stops)
-                        if downtime > SHIFT_MINUTES:
-                            stops[-1].minutes -= downtime - SHIFT_MINUTES
-                            downtime = SHIFT_MINUTES
+                        while downtime > limit and stops:
+                            excess = downtime - limit
+                            last = stops[-1]
+                            if last.minutes > excess:
+                                last.minutes -= excess
+                            else:
+                                stops.pop()
+                            downtime = sum(s.minutes for s in stops)
                         run = max(planned - downtime, 0)
 
                         speed = 0.88 * SKILL[op] * learning_factor(op, d) * (1 - 0.05 * wear)
@@ -385,19 +464,29 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
                         speed *= rng.gauss(1.0, 0.03)
                         speed = min(max(speed, 0.6), 1.08)
                         produced = int(run * 60 / cyc * speed)
+                        # A later operation can only machine the pieces waiting for it.
+                        prev_op = previous_operation(standards, job, oper)
+                        if prev_op is not None and produced > wip[(job, oper)]:
+                            waiting = produced - wip[(job, oper)]
+                            produced = wip[(job, oper)]
+                            idle = min(math.ceil(waiting * cyc / speed / 60), run)
+                            if idle > 0:
+                                stops.append(Stop("NO_LOAD", idle, f"Waiting for parts from {prev_op}"))
 
                         reject_p = BASE_REJECT[machine] + 0.01 * wear + (0.003 if shift == "NIGHT" else 0)
                         if machine in BAD_INSERT_BATCH[0] and in_range(d, BAD_INSERT_BATCH[1:]):
                             reject_p = rng.uniform(0.07, 0.10)
                         rejected = sum(1 for _ in range(produced) if rng.random() < reject_p)
                         good = produced - rejected
+                        real_good = good
 
                         target = target_quantity(cyc, hours)
                         notes = rng.choice(SHIFT_NOTES) if rng.random() < 0.03 else ""
 
                         key = (d, shift, machine)
                         # Planted: a counting mistake (good written too high, but still possible).
-                        if rng.random() < 0.0012 and len(planted_counting) < 6 and target > 0:
+                        # (Only at OP-10, which has raw material; the over-count is not passed on as real pieces.)
+                        if oper == "OP-10" and rng.random() < 0.0012 and len(planted_counting) < 6 and target > 0:
                             good = min(int(target * rng.uniform(1.22, 1.27)), math.ceil(target * MAX_OUTPUT_FACTOR) - rejected)
                             planted_counting.add(key)
                         # Planted: an entry saved without any numbers.
@@ -410,6 +499,13 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
                             good = produced - rejected
 
                         entry = Entry(d, shift, machine, job, oper, op, hours, cyc, target, good, rejected, stops, notes)
+                        entry.over_counted = max(good - real_good, 0)
+                        # Pieces move on: this operation used its input; its good pieces wait for the next one.
+                        if prev_op is not None:
+                            wip[(job, oper)] -= good + rejected
+                        next_ops = sorted(o for (j, o) in standards if j == job and o > oper)
+                        if next_ops:
+                            wip[(job, next_ops[0])] += good - entry.over_counted
                         errors, entry.flags = check_record(target, good, rejected, entry.downtime, hours)
                         if errors:
                             raise AssertionError(f"generated an impossible entry: {entry} {errors}")
@@ -423,8 +519,13 @@ def generate(start: date, end: date, standards: dict[tuple[str, str], int], seed
     # Two recent unusual entries the supervisor has not checked yet.
     recent_days = sorted({e.production_date for e in entries})[-3:]
     if len(recent_days) == 3:
-        high = next(e for e in entries if e.production_date == recent_days[0] and e.shift == "DAY" and e.target > 0 and e.good > 0)
-        high.good = min(int(high.target * 1.24), math.ceil(high.target * MAX_OUTPUT_FACTOR) - high.rejected)
+        high = next(
+            e for e in entries
+            if e.production_date == recent_days[0] and e.shift == "DAY" and e.operation == "OP-10" and e.target > 0 and e.good > 0
+        )
+        written = min(int(high.target * 1.24), math.ceil(high.target * MAX_OUTPUT_FACTOR) - high.rejected)
+        high.over_counted += max(written - high.good, 0)
+        high.good = written
         empty = next(e for e in entries if e.production_date == recent_days[1] and e.machine.startswith("VMC"))
         empty.good, empty.rejected, empty.stops = 0, 0, []
         for e in (high, empty):
@@ -479,11 +580,18 @@ def summarize(entries: list[Entry], allocations: list[Allocation]) -> dict:
 
 SAMPLE_HOUR_RATES = {"CNC": 650, "VMC": 900}
 # part: (material cost per piece, selling price per piece), in rupees.
-# Selling price = material + about Rs 1,100 per standard machining hour of all its operations
-# (machine cost plus margin), rounded.
+# Prices were set from each part's actual cost to make in the generated year (all its operations at the
+# machine hour rates, plus material), with margins of about 14-26%, rounded.
 SAMPLE_PART_RATES = {
-    "THF-01": (120, 200), "MMF-02": (95, 225), "PBW-03": (22, 60), "FRD-04": (140, 185), "PCP-05": (110, 270),
-    "GFS-06": (160, 240), "HSR-07": (260, 350), "SSS-08": (75, 175), "ESD-09": (210, 415),
+    "THF-01": (120, 230), "MMF-02": (95, 295), "PBW-03": (22, 72), "FRD-04": (140, 215), "PCP-05": (110, 350),
+    "GFS-06": (160, 280), "HSR-07": (260, 405), "SSS-08": (75, 225), "ESD-09": (210, 535),
+}
+# A rate revision at the start of the financial year (April 2026): power tariff up, so machine hour rates
+# rise; four parts get a price increase agreed with the customer. Shows the "effective from" history.
+SAMPLE_RATE_CHANGES = {
+    "month": "2026-04",
+    "hour_rates": {"CNC": 690, "VMC": 950},
+    "part_rates": {"THF-01": (120, 240), "FRD-04": (140, 225), "SSS-08": (75, 235), "PBW-03": (22, 75)},
 }
 
 
@@ -522,35 +630,51 @@ def load_plant(cur) -> dict:
     return {"machines": machines, "jobs": jobs, "ops": ops, "users": users, "reasons": reasons, "standards": standards}
 
 
-def apply_sample_rates(cur, start: date) -> dict:
-    """Set sample cost rates from the batch's first month, only for a machine type or part that has no rate at all.
-    Returns what was set, so a batch delete can undo it."""
-    month = start.strftime("%Y-%m")
-    set_rates: dict = {"effective_month": month, "hour_rates": {}, "part_rates": {}}
+def apply_sample_rates(cur, start: date, end: date) -> dict:
+    """Set sample cost rates from the batch's first month (and the April revision if it falls inside the
+    batch), only for a machine type or part that has no rate at all. Returns the rows written, so a batch
+    delete can undo them."""
+    first, last = start.strftime("%Y-%m"), end.strftime("%Y-%m")
+    change = SAMPLE_RATE_CHANGES["month"]
+    revise = first < change <= last
+    written: dict = {"hour_rates": [], "part_rates": []}
     for machine_type, value in SAMPLE_HOUR_RATES.items():
         cur.execute("SELECT COUNT(*) FROM machine_hour_rates WHERE machine_type = %s", (machine_type,))
-        if cur.fetchone()[0] == 0:
+        if cur.fetchone()[0]:
+            continue
+        rows = [(first, value)]
+        if revise and machine_type in SAMPLE_RATE_CHANGES["hour_rates"]:
+            rows.append((change, SAMPLE_RATE_CHANGES["hour_rates"][machine_type]))
+        for month, rate in rows:
             cur.execute(
                 "INSERT INTO machine_hour_rates (machine_type, effective_month, hour_rate) VALUES (%s, %s, %s)",
-                (machine_type, month, value),
+                (machine_type, month, rate),
             )
-            set_rates["hour_rates"][machine_type] = value
+            written["hour_rates"].append([machine_type, month, rate])
     for code, (material, price) in SAMPLE_PART_RATES.items():
         cur.execute(
-            """INSERT INTO part_rates (job_id, effective_month, material_cost_per_piece, selling_price_per_piece)
-               SELECT j.id, %s, %s, %s FROM jobs j
-               WHERE j.job_code = %s AND NOT EXISTS (SELECT 1 FROM part_rates pr WHERE pr.job_id = j.id)""",
-            (month, material, price, code),
+            "SELECT COUNT(*) FROM part_rates pr JOIN jobs j ON j.id = pr.job_id WHERE j.job_code = %s", (code,)
         )
-        if cur.rowcount:
-            set_rates["part_rates"][code] = [material, price]
-    return set_rates
+        if cur.fetchone()[0]:
+            continue
+        rows = [(first, material, price)]
+        if revise and code in SAMPLE_RATE_CHANGES["part_rates"]:
+            rows.append((change, *SAMPLE_RATE_CHANGES["part_rates"][code]))
+        for month, mat, pr in rows:
+            cur.execute(
+                """INSERT INTO part_rates (job_id, effective_month, material_cost_per_piece, selling_price_per_piece)
+                   SELECT id, %s, %s, %s FROM jobs WHERE job_code = %s""",
+                (month, mat, pr, code),
+            )
+            if cur.rowcount:
+                written["part_rates"].append([code, month, mat, pr])
+    return written
 
 
 def write_batch(conn, entries: list[Entry], allocations: list[Allocation], start: date, end: date, seed: int, summary: dict) -> int:
     cur = conn.cursor()
     plant = load_plant(cur)
-    rates = apply_sample_rates(cur, start)
+    rates = apply_sample_rates(cur, start, end)
     cur.execute(
         "INSERT INTO synthetic_batches (start_date, end_date, random_seed, summary_json, rates_set_json) VALUES (%s, %s, %s, %s, %s)",
         (start, end, seed, json.dumps(summary), json.dumps(rates)),
@@ -563,7 +687,7 @@ def write_batch(conn, entries: list[Entry], allocations: list[Allocation], start
             """INSERT INTO shift_allocations (production_date, shift_code, machine_id, job_id, operation_id, allocated_hours, allocated_by, note, created_at)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
             (a.production_date, a.shift, plant["machines"][a.machine], plant["jobs"][a.job], plant["ops"][a.operation],
-             a.hours, plant["users"][a.supervisor], "Urgent order split", ist_to_utc(a.production_date, 7, 45) if a.shift == "DAY" else ist_to_utc(a.production_date, 19, 45)),
+             a.hours, plant["users"][a.supervisor], a.note, ist_to_utc(a.production_date, 7, 45) if a.shift == "DAY" else ist_to_utc(a.production_date, 19, 45)),
         )
         rows.append((batch_id, "shift_allocations", cur.lastrowid))
 
@@ -626,14 +750,13 @@ def delete_batch(conn, batch_id: int) -> None:
         (batch_id,),
     )
     allocs = cur.rowcount
-    # Undo the sample rates this batch set, unless the owner has changed them since.
-    month = rates.get("effective_month")
-    for machine_type, value in rates.get("hour_rates", {}).items():
+    # Undo the sample rates this batch wrote, unless the owner has changed them since.
+    for machine_type, month, value in rates.get("hour_rates", []):
         cur.execute(
             "DELETE FROM machine_hour_rates WHERE machine_type = %s AND effective_month = %s AND hour_rate = %s",
             (machine_type, month, value),
         )
-    for code, (material, price) in rates.get("part_rates", {}).items():
+    for code, month, material, price in rates.get("part_rates", []):
         cur.execute(
             """DELETE pr FROM part_rates pr JOIN jobs j ON j.id = pr.job_id
                WHERE j.job_code = %s AND pr.effective_month = %s
