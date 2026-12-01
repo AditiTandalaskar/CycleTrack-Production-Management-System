@@ -2,7 +2,7 @@
 
 CycleTrack is a shop-floor production logging and analytics system for a CNC/VMC machining plant, built during my manufacturing R&D internship for a plant with 8 CNC turning centres and 2 vertical machining centres. Operators log each shift's output, rejects and stoppages; supervisors approve corrections and split shift hours; managers and the owner see machine, part, operator and downtime analytics and export reports.
 
-**Stack:** React · TypeScript · Tailwind CSS · Node.js (Express) · MySQL 8 · Gemini API
+**Stack:** React · TypeScript · Tailwind CSS · Node.js (Express) · MySQL 8 · Gemini API · Vitest (tests) · GitHub Actions (runs the tests)
 
 ## What it does
 
@@ -44,6 +44,51 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - **Streamlit experiment:** a Python + Streamlit rebuild was tried and dropped because it could not keep the clear, worker-friendly screens of v0.
 - **v1 (current):** the v0 screens kept as they were, moved from SQLite to MySQL, with the database layer rewritten for a connection pool, transactions and batched queries.
 
+## Change log (development notes)
+
+A running record of what changed and why, newest first. It will be shortened once the project is finished.
+
+**Automated tests (PR #18)**
+- Added **Vitest**, a test runner for TypeScript projects. It is a *dev dependency*: it is installed for development and testing only and is not part of the running app. Run the tests with `npm test`.
+- 62 tests in `tests/`, each with its expected answer worked out by hand (see "How the calculations are tested").
+- Added **GitHub Actions** (`.github/workflows/tests.yml`): on every pull request, GitHub installs the project on its own computer, runs the TypeScript check (`tsc --noEmit`) and the tests, and shows a green ✓ or red ✗ on the pull request.
+- The workflow uses `actions/checkout@v5` and `actions/setup-node@v5`. The first run used v4, which GitHub warned about because v4 runs on Node.js 20, which GitHub Actions is retiring.
+- Result: no formula errors found. Two formulas were broken on purpose to confirm the tests catch mistakes.
+- The plan was reordered so the tests come before the forecast: the forecast, costs and AI check all depend on these formulas.
+
+**AI number check (PR #17)**
+- New `server/numberCheck.ts`: every number in the factual parts of a Gemini report is compared with the system's own calculations; numbers not found are listed in an amber warning and highlighted in the report.
+- Gemini's prompts now say not to calculate new numbers.
+- **Bug found and fixed:** monthly AI reports could never be saved. The data fingerprint stored with each report (~85 characters for a monthly comparison) did not fit the 64-character database column, so MySQL refused it ("Data too long"). It is now stored as a SHA-256 hash, which is always 64 characters.
+
+**Cost metrics (PR #16)**
+- Scrap cost, downtime cost, lost sales value and cost per good piece, by month, machine and part. Visible only to owner, plant head and manager.
+- Owner sets machine hour rates and part material cost and selling price in Master Data & Settings → Cost Rates. Migration `sql/010_add_cost_rates.sql`.
+
+**Plant metrics (PR #15)**
+- OEE (Availability × Performance × Quality) by machine, part, month, shift and operator; MTTR and MTBF; downtime Pareto; Operators & Shifts page; Day vs Night comparison.
+- New stoppage reason **Machine Breakdown** (used for MTTR and MTBF). Migration `sql/009_add_breakdown_reason.sql`.
+- Every dashboard block explains its measure in one or two lines, with full forms (e.g. MTTR = mean time to repair).
+
+**Plant routing (PR #14)**
+- README table of the 9 parts, their operations (OP-10, OP-20 on CNC; OP-30 on VMC for 4 parts) and standard cycle times.
+
+**Data checks and owner recovery (PRs #11, #12, #13)**
+- Impossible entries are refused (output above 130% of target, downtime longer than the shift); unusual ones are saved and flagged on the supervisor's **Entries to Check** page. Migration `sql/008_add_flag_review.sql`.
+- `npm run reset-owner-password`: owner password recovery, run on the server computer only.
+- Lesson: PRs #11 and #12 were merged into other feature branches instead of main, so PR #13 was needed to bring them into main. Every pull request now targets main.
+
+**Passwords (PRs #9, #10)**
+- Every account must change its password at first sign-in. Migration `sql/006_add_password_change.sql`.
+- Forgot-password requests: operators are reset by a supervisor, other staff by the owner, and the owner sees every decision. Migration `sql/007_add_password_reset_requests.sql`.
+
+**Back to the AI Studio screens on MySQL (PRs #7, #8)**
+- The Python + Streamlit version was replaced by the original React screens, now running on MySQL with a connection pool and transactions.
+- Fixed an `npm install` error (ERESOLVE, a version clash between packages): install with `npm install --legacy-peer-deps`.
+
+**Early fixes (PRs #1 to #6)**
+- Real company data and documents removed; project renamed to CycleTrack; "demo" wording removed; light theme made readable.
+
 ## Roadmap
 
 - [x] React UI running on MySQL with a least-privilege app user
@@ -55,7 +100,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [ ] Automated tests for the calculations
+- [x] Automated tests for the calculations (62 tests, run on every pull request)
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -215,6 +260,22 @@ Each cell is the standard cycle time, then the target for a normal 8-hour shift 
 When a supervisor splits a machine's shift between jobs, the target uses the allocated hours instead of 8 (for example GFS-06 OP-20 for 4 hours: `floor(4 × 3600 ÷ 100)` = 144). The owner can change these standards under **Master Data & Settings**; the values above are the starting setup from `sql/003_seed_plant_setup.py`.
 
 ---
+
+### How the calculations are tested
+
+Every screen in the system depends on these formulas, so each one has automated tests in `tests/`. Run them with:
+
+```
+npm test
+```
+
+- **Expected answers are worked out by hand first** and written in the test as a comment (for example `A = 860 ÷ 960 = 0.89583 → 89.58%`), so anyone can check the test itself with a calculator.
+- **Covered:** target, efficiency, reject rate, shortfall, OEE and its three factors, MTTR, MTBF, the downtime Pareto, all cost measures, every data-check rule (with the exact limits, such as 500 allowed and 501 refused for a target of 384), and the AI number check.
+- **Easy-to-miss rules have their own tests:** rates combine from summed counts (not an average of percentages); one machine above target never hides another machine's shortfall; downtime is counted only up to the planned time; performance is capped at 100%; OEE is 0 when a machine was down all day or ran without making anything; split shifts use their own hours.
+- **Totals must reconcile:** on 300 generated entries, Day + Night and the sum of all machines must equal the plant total.
+- **The operator's live preview** uses a separate copy of the basic formulas in the browser, so a test checks that both copies always give the same answer.
+- **The tests were checked by breaking formulas on purpose** (removing the 100% performance cap, and the downtime limit in the cost formula). The tests failed both times, so they really catch mistakes.
+- GitHub runs the tests and the TypeScript check on every pull request (`.github/workflows/tests.yml`).
 
 ## 4. Local Backup & Restore Procedure (18-Month Retention)
 
