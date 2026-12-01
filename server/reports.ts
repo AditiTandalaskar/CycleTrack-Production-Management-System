@@ -1,6 +1,13 @@
+import { createHash } from 'node:crypto';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getDb } from './db.ts';
 import { aggregateMetrics, type AggregatedMetrics } from './calculations.ts';
+import {
+  checkReportNumbers,
+  dailyFactualTexts,
+  monthlyFactualTexts,
+  type NumberCheckResult,
+} from './numberCheck.ts';
 
 const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const PRIMARY_GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || FALLBACK_GEMINI_MODEL;
@@ -179,6 +186,12 @@ export interface StoredAiReport<T> {
   generated_at: string;
   is_stale: boolean;
   report: T;
+  /** Numbers in the AI text compared with the snapshot the AI was given. */
+  number_check: NumberCheckResult;
+}
+
+function parseJsonColumn<T>(value: unknown): T {
+  return (typeof value === 'string' ? JSON.parse(value) : value) as T;
 }
 
 export function getPlantTodayDate(): string {
@@ -357,6 +370,15 @@ async function queryDowntimeByRecordIds(recordIds: number[]): Promise<DowntimeAg
     .all(...recordIds) as unknown as DowntimeAggRow[];
 }
 
+/**
+ * ai_reports.source_signature is VARCHAR(64). The readable signature of a
+ * monthly comparison (two months joined) is longer than that, so we store a
+ * SHA-256 hash, which is always 64 hex characters.
+ */
+function hashSignature(readable: string): string {
+  return createHash('sha256').update(readable).digest('hex');
+}
+
 function computeSignature(rows: RawRecordRow[]): string {
   if (rows.length === 0) {
     return 'empty';
@@ -472,7 +494,7 @@ export async function buildDailyMetricsSnapshot(dateStr: string): Promise<DailyS
 
   return {
     date: dateStr,
-    source_signature: computeSignature(rows),
+    source_signature: hashSignature(computeSignature(rows)),
     summary: {
       ...summary,
       machines_active: new Set(rows.map((r) => r.machine_code)).size,
@@ -634,7 +656,7 @@ export async function buildMonthlyComparisonSnapshot(
   return {
     month: monthKey,
     compare_month: prevKey,
-    source_signature: `${computeSignature(currentRows)}||${computeSignature(prevRows)}`,
+    source_signature: hashSignature(`${computeSignature(currentRows)}||${computeSignature(prevRows)}`),
     current,
     previous,
     deltas: {
@@ -675,7 +697,8 @@ async function getStoredReport<T>(
         period_key: string;
         compare_period_key: string;
         source_signature: string;
-        report_json: string;
+        snapshot_json: unknown;
+        report_json: unknown;
         model_name: string;
         generated_by_name: string;
         generated_at: string;
@@ -686,6 +709,13 @@ async function getStoredReport<T>(
     return null;
   }
 
+  const report = parseJsonColumn<T>(row.report_json);
+  const snapshot = parseJsonColumn<unknown>(row.snapshot_json);
+  const factual =
+    row.report_type === 'DAILY'
+      ? dailyFactualTexts(report as DailyAiReportBody)
+      : monthlyFactualTexts(report as MonthlyAiReportBody);
+
   return {
     id: row.id,
     report_type: row.report_type,
@@ -695,7 +725,8 @@ async function getStoredReport<T>(
     generated_by_name: row.generated_by_name,
     generated_at: row.generated_at,
     is_stale: row.source_signature !== currentSignature,
-    report: JSON.parse(row.report_json) as T,
+    report,
+    number_check: checkReportNumbers(factual, snapshot),
   };
 }
 
@@ -719,12 +750,12 @@ export async function getRecentDailyReports(limit = 7): Promise<Array<{
     .all(limit) as Array<{
     period_key: string;
     generated_at: string;
-    report_json: string;
+    report_json: unknown;
     generated_by_name: string;
   }>;
 
   return rows.map((r) => {
-    const parsed = JSON.parse(r.report_json) as DailyAiReportBody;
+    const parsed = parseJsonColumn<DailyAiReportBody>(r.report_json);
     return {
       period_key: r.period_key,
       generated_at: r.generated_at,
@@ -813,6 +844,7 @@ export async function generateDailyAiReport(
     `Prepare a concise daily shop-floor production report for Plant 1 (CNC & VMC machining) for date ${dateStr}.`,
     `Strict rules:`,
     `- Use ONLY the exact numbers provided in the JSON data below. Never invent any figures.`,
+    `- Do not calculate new numbers (percentage changes, averages, totals). If a number is not in the JSON, describe it in words instead. Every number you write is checked against the JSON.`,
     `- Write "summary_lines" as 3 to 4 clear, information-dense single-sentence lines so a busy Supervisor, Manager, Plant Head, or Owner can read the entire day in 2 minutes.`,
     `- Cover: (1) good output vs target & production efficiency, (2) Day/Night shift or machine/job highlights, (3) top downtime reasons & rejection counts, (4) immediate shop-floor focus.`,
     `- Write 2 to 3 practical "priority_actions" for the next shift.`,
@@ -899,7 +931,12 @@ export async function generateDailyAiReport(
     ).run(
       saved.id,
       actorUserId,
-      JSON.stringify({ period_key: dateStr, model: modelUsed }),
+      JSON.stringify({
+        period_key: dateStr,
+        model: modelUsed,
+        numbers_checked: saved.number_check.numbers_checked,
+        numbers_not_found: saved.number_check.unmatched.length,
+      }),
       `Generated Daily AI Production Report for ${dateStr}.`
     );
 
@@ -943,6 +980,7 @@ export async function generateMonthlyAiReport(
     ``,
     `Strict rules:`,
     `- Reference ONLY exact machine codes, job codes, downtime reasons, and numbers from the JSON below.`,
+    `- Do not calculate new numbers (percentage changes, averages, totals). Use the deltas given in the JSON; if a number is not in the JSON, describe it in words instead. Every number in the summary, wins, issues and downtime impact is checked against the JSON.`,
     `- Highlight what went well, what went wrong, top downtime drivers, and actionable growth/improvement recommendations tailored to Plant 1 (8 CNC + 2 VMC, Day & Night 12-hour shifts with 8 productive target hours).`,
     ``,
     `Verified Monthly Comparison JSON:`,
@@ -1065,6 +1103,8 @@ export async function generateMonthlyAiReport(
         period_key: snapshot.month,
         compare_period_key: snapshot.compare_month,
         model: modelUsed,
+        numbers_checked: saved.number_check.numbers_checked,
+        numbers_not_found: saved.number_check.unmatched.length,
       }),
       `Generated Monthly AI Comparison Report (${snapshot.month} vs ${snapshot.compare_month}).`
     );
