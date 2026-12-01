@@ -584,6 +584,12 @@ export type ForecastPayload =
       forecast: ForecastRow[];
     };
 
+/** Two forecasts: standard hours earned (shown first) and good pieces. */
+export interface ForecastBundle {
+  hours: ForecastPayload;
+  pieces: ForecastPayload;
+}
+
 export interface ForecastExplanation {
   lines: string[];
   model_name: string;

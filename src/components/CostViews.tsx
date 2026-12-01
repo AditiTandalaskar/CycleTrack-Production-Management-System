@@ -54,18 +54,19 @@ export function CostOverview({ costs }: { costs: DashboardCosts }) {
         <p className={`text-xs mt-0.5 ${muted}`}>
           What scrap and stopped machines cost, for the filtered records. Downtime cost and lost sales value look at the
           same lost time from two sides (what the idle machine cost, and what the missing parts would have sold for),
-          so never add them together. Visible only to the owner, plant head and manager.
+          so never add them together. A part passes several operations, so its material is counted once (first
+          operation) and its lost sales once (last operation). Visible only to the owner, plant head and manager.
         </p>
       </div>
       <MissingRatesNote costs={s} />
       <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Tile label="Scrap cost" value={rupees(s.scrap_cost)} detail="Rejected pieces × (material + machine time)" />
         <Tile label="Downtime cost" value={rupees(s.downtime_cost)} detail="Hours stopped × machine hour rate" />
-        <Tile label="Lost sales value" value={rupees(s.lost_sales_value)} detail="Shortfall pieces × selling price" />
+        <Tile label="Lost sales value" value={rupees(s.lost_sales_value)} detail="Finished-part shortfall (last operation) × selling price" />
         <Tile
-          label="Cost per good piece"
+          label="Cost per finished part"
           value={rupees(s.cost_per_good_piece, 2)}
-          detail="(Machine hours + material) ÷ good pieces"
+          detail="Each operation's cost per good piece, added up per part, averaged over finished parts"
         />
       </div>
       <div className="overflow-x-auto border-t border-[#DCE7F3] dark:border-[#1A3152]">
@@ -76,7 +77,7 @@ export function CostOverview({ costs }: { costs: DashboardCosts }) {
               <th className="py-2.5 px-3 text-right">Scrap cost</th>
               <th className="py-2.5 px-3 text-right">Downtime cost</th>
               <th className="py-2.5 px-3 text-right">Lost sales value</th>
-              <th className="py-2.5 px-4 text-right">Cost per good piece</th>
+              <th className="py-2.5 px-4 text-right">Cost per finished part</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
@@ -105,7 +106,8 @@ export function MachineCostTable({ costs }: { costs: DashboardCosts }) {
         <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Machine Costs (₹)</h3>
         <p className={`text-xs mt-0.5 ${muted}`}>
           Downtime cost and scrap cost per machine, highest first, for machines with records. Use it to decide which
-          machine's repairs or tooling pay back first.
+          machine's repairs or tooling pay back first. Lost sales show only on machines running a part's last
+          operation; cost per good piece is for the operation the machine runs.
         </p>
       </div>
       <MissingRatesNote costs={costs.summary} />
@@ -153,8 +155,9 @@ export function PartCostTable({ costs }: { costs: DashboardCosts }) {
       <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
         <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Part Costs (₹)</h3>
         <p className={`text-xs mt-0.5 ${muted}`}>
-          Cost per good piece for each part and operation, with the scrap and shortfall it caused. A rising cost per
-          good piece means more machine time or material is going into each good part.
+          Cost per good piece for each part and operation, with the scrap and shortfall it caused. Material is in the
+          first operation's cost and lost sales in the last operation's, so a part's operations add up to its cost per
+          finished part. A rising cost means more machine time or material per good piece.
         </p>
       </div>
       <MissingRatesNote costs={costs.summary} />

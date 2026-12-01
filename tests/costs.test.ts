@@ -2,15 +2,20 @@
 import { describe, expect, it } from 'vitest';
 import { calculateCosts, type CostRates, type CostableRecord } from '../server/costs.ts';
 
-// CNC hour rate ₹600; part 1: material ₹50 a piece, sells for ₹200 a piece.
+// CNC hour rate ₹600; part 1 has ONE operation (10): material ₹50 a piece, sells for ₹200 a piece.
+// Part 3 has TWO operations, 10 then 20 (like OP-10 → OP-20): material ₹50, sells for ₹200.
 const rates: CostRates = {
   hourRateByMachineType: { CNC: 600, VMC: null },
-  partRates: new Map([[1, { material_cost_per_piece: 50, selling_price_per_piece: 200 }]]),
+  partRates: new Map([
+    [1, { material_cost_per_piece: 50, selling_price_per_piece: 200, operation_ids: [10] }],
+    [3, { material_cost_per_piece: 50, selling_price_per_piece: 200, operation_ids: [10, 20] }],
+  ]),
 };
 
 function rec(over: Partial<CostableRecord>): CostableRecord {
   return {
     job_id: 1,
+    operation_id: 10,
     machine_type: 'CNC',
     target_quantity: 384,
     good_actual_qty: 350,
@@ -47,6 +52,60 @@ describe('costs for one shift', () => {
     // ₹22,500 ÷ 350 = ₹64.2857 → ₹64.29
     expect(c.cost_per_good_piece).toBe(64.29);
     expect(c.records_missing_rates).toBe(0);
+  });
+});
+
+describe('a part with two operations is costed once per part', () => {
+  // The same 350 good pieces pass OP-10 and then OP-20: two shift entries, one finished part each.
+  const op10 = rec({ job_id: 3, operation_id: 10 });
+  const op20 = rec({ job_id: 3, operation_id: 20 });
+  const both = calculateCosts([op10, op20], rates);
+
+  it('counts lost sales only at the last operation', () => {
+    // a shortfall of 34 at OP-10 and 34 at OP-20 is still only 34 missing finished parts: 34 × ₹200 = ₹6,800
+    // (counting both operations gave ₹13,600, twice the real value)
+    expect(both.lost_sales_value).toBe(6800);
+    expect(calculateCosts([op10], rates).lost_sales_value).toBe(0);
+  });
+
+  it('counts material only at the first operation', () => {
+    // machine time 2 × 8 h × ₹600 = ₹9,600; material once: 354 × ₹50 = ₹17,700 → ₹27,300
+    // (counting material at both operations gave ₹45,000)
+    expect(both.production_cost).toBe(27300);
+    expect(calculateCosts([op20], rates).production_cost).toBe(4800);
+  });
+
+  it('cost per finished part adds up the cost per good piece of each operation', () => {
+    // OP-10: (₹4,800 + ₹17,700) ÷ 350 = ₹64.2857; OP-20: ₹4,800 ÷ 350 = ₹13.7143; total ₹78.00
+    // (₹27,300 ÷ 700 "good pieces" across both operations gave ₹39.00, half the real cost)
+    expect(both.cost_per_good_piece).toBe(78);
+    // only OP-10 entries: the part is not complete in this period
+    expect(calculateCosts([op10], rates).cost_per_good_piece).toBeNull();
+  });
+
+  it('is not distorted when a faster operation makes more pieces than the one before it', () => {
+    // OP-20 runs twice as fast: 700 good from the same 8 h (it also works on pieces from stock)
+    // OP-10 ₹64.2857 + OP-20 ₹4,800 ÷ 700 = ₹6.8571 → ₹71.14 per finished part
+    // (total ₹27,300 ÷ 700 finished parts would give ₹39.00, as if OP-10 were half price)
+    const fast = calculateCosts([op10, rec({ job_id: 3, operation_id: 20, good_actual_qty: 700 })], rates);
+    expect(fast.cost_per_good_piece).toBe(71.14);
+  });
+
+  it('averages parts weighted by finished parts', () => {
+    // part 1 (one operation): ₹22,500 ÷ 350 = ₹64.2857, 350 finished; part 3: ₹78.00, 350 finished
+    // (64.2857 × 350 + 78 × 350) ÷ 700 = ₹71.14
+    expect(calculateCosts([rec({}), op10, op20], rates).cost_per_good_piece).toBe(71.14);
+  });
+
+  it('per operation, each stage carries its own cost, and the stages add up to the part', () => {
+    // OP-10: (₹4,800 + ₹17,700) ÷ 350 = ₹64.29; OP-20: ₹4,800 ÷ 350 = ₹13.71; together ₹78.00
+    expect(calculateCosts([op10], rates, 'operation_pieces').cost_per_good_piece).toBe(64.29);
+    expect(calculateCosts([op20], rates, 'operation_pieces').cost_per_good_piece).toBe(13.71);
+  });
+
+  it('a scrapped piece wastes its material at any operation', () => {
+    // 4 rejects × (₹50 + ₹12.50) = ₹250 at OP-10 and again ₹250 at OP-20 (different pieces)
+    expect(both.scrap_cost).toBe(500);
   });
 });
 
