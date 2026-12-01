@@ -6,6 +6,12 @@
  *    power, tooling, maintenance, operator wage share);
  *  - material cost per piece and selling price per piece for each part.
  *
+ * Every rate is stored with the month it starts from ("effective from"). An entry is
+ * costed with the rates of ITS OWN month: the latest rate whose effective month is on
+ * or before the entry's month. A rate carries forward until it is changed, and a later
+ * change never re-values earlier months. A month before a rate's first effective
+ * month has no rate for it (the entry is counted as missing a rate).
+ *
  * A part goes through several operations (OP-10 → OP-20 → OP-30). The same
  * piece appears in one shift entry per operation, so material and selling
  * price must be counted ONCE per part, not once per operation:
@@ -36,23 +42,43 @@
  * sold for), so they must never be added together.
  */
 
+/** One rate change: from `effective_month` (YYYY-MM) on, until the next change. */
+export interface Effective {
+  effective_month: string;
+}
+
+export interface PartRatePoint extends Effective {
+  material_cost_per_piece: number | null;
+  selling_price_per_piece: number | null;
+}
+
 export interface CostRates {
-  hourRateByMachineType: Record<string, number | null>;
-  /** job_id -> rates for that part */
+  /** machine type -> hour rate history, any order */
+  hourRates: Record<string, Array<Effective & { hour_rate: number }>>;
+  /** job_id -> the part's routing and rate history */
   partRates: Map<
     number,
     {
-      material_cost_per_piece: number | null;
-      selling_price_per_piece: number | null;
       /** The part's operations in routing order (from its active cycle-time standards). */
       operation_ids: number[];
+      history: PartRatePoint[];
     }
   >;
+}
+
+/** The rate that applies in `month` (YYYY-MM): the latest one whose effective month is on or before it. */
+export function rateForMonth<T extends Effective>(history: T[] | undefined, month: string): T | null {
+  let best: T | null = null;
+  for (const h of history ?? []) {
+    if (h.effective_month <= month && (best === null || h.effective_month > best.effective_month)) best = h;
+  }
+  return best;
 }
 
 export type CostPerPieceBasis = 'finished_parts' | 'operation_pieces';
 
 export interface CostableRecord {
+  production_date: string;
   job_id: number;
   operation_id: number;
   machine_type: string;
@@ -66,6 +92,8 @@ export interface CostableRecord {
 
 export interface CostMetrics {
   output_value: number;
+  /** good pieces out of each part's last operation */
+  finished_parts: number;
   scrap_cost: number;
   downtime_cost: number;
   lost_sales_value: number;
@@ -86,6 +114,7 @@ export function calculateCosts(
   let downtime = 0;
   let lostSales = 0;
   let outputValue = 0;
+  let finishedParts = 0;
   let production = 0;
   let good = 0;
   let missing = 0;
@@ -93,10 +122,12 @@ export function calculateCosts(
   const byPartOp = new Map<number, Map<number, { cost: number; good: number }>>();
 
   for (const r of records) {
-    const hourRate = rates.hourRateByMachineType[r.machine_type] ?? null;
+    const month = r.production_date.slice(0, 7);
+    const hourRate = rateForMonth(rates.hourRates[r.machine_type], month)?.hour_rate ?? null;
     const part = rates.partRates.get(r.job_id);
-    const material = part?.material_cost_per_piece ?? null;
-    const price = part?.selling_price_per_piece ?? null;
+    const partRate = rateForMonth(part?.history, month);
+    const material = partRate?.material_cost_per_piece ?? null;
+    const price = partRate?.selling_price_per_piece ?? null;
     if (hourRate === null || material === null || price === null) {
       missing += 1;
     }
@@ -115,6 +146,7 @@ export function calculateCosts(
     if (isLast) {
       lostSales += Math.max(r.target_quantity - r.good_actual_qty, 0) * (price ?? 0);
       outputValue += r.good_actual_qty * (price ?? 0);
+      finishedParts += r.good_actual_qty;
     }
     production += cost;
     good += r.good_actual_qty;
@@ -145,6 +177,7 @@ export function calculateCosts(
 
   return {
     output_value: round2(outputValue),
+    finished_parts: finishedParts,
     scrap_cost: round2(scrap),
     downtime_cost: round2(downtime),
     lost_sales_value: round2(lostSales),

@@ -28,8 +28,6 @@ export interface Job {
   job_code: string;
   part_name: string;
   vehicle_segment: 'Two-Wheeler' | 'Three-Wheeler' | 'Shared';
-  material_cost_per_piece?: number | null;
-  selling_price_per_piece?: number | null;
   is_active: number;
 }
 
@@ -64,14 +62,23 @@ export interface DowntimeReason {
   is_active: number;
 }
 
+/** Cost rates, each from the month it starts (YYYY-MM) until the next change. */
+export interface CostRateHistory {
+  hour_rates: Array<{ machine_type: 'CNC' | 'VMC'; effective_month: string; hour_rate: number }>;
+  part_rates: Array<{
+    job_id: number;
+    effective_month: string;
+    material_cost_per_piece: number | null;
+    selling_price_per_piece: number | null;
+  }>;
+}
+
 export interface SystemSettings {
   id: number;
   company_name: string;
   productive_hours_per_shift: number;
   shift_duration_hours: number;
   retention_months: number;
-  cnc_hour_rate?: number | null;
-  vmc_hour_rate?: number | null;
   updated_at: string;
 }
 

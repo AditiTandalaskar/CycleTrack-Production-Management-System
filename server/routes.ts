@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { getDb } from './db.ts';
 import { checkRecord, describeFlags } from './dataChecks.ts';
 import { BREAKDOWN_REASON_CODE, buildPareto, calculateReliability } from './calculations.ts';
-import { calculateCosts, partMargin, type CostPerPieceBasis, type CostRates } from './costs.ts';
+import { calculateCosts, partMargin, rateForMonth, type CostPerPieceBasis, type CostRates } from './costs.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -32,6 +32,7 @@ import {
   loadForecast,
   generateDailyAiReport,
   generateMonthlyAiReport,
+  getPlantTodayDate,
   getReportsOverview,
 } from './reports.ts';
 
@@ -109,8 +110,6 @@ async function getSystemSettings() {
     productive_hours_per_shift: number;
     shift_duration_hours: number;
     retention_months: number;
-    cnc_hour_rate: number | null;
-    vmc_hour_rate: number | null;
     updated_at: string;
   };
 }
@@ -118,12 +117,32 @@ async function getSystemSettings() {
 /** Roles that may see money figures. */
 const COST_VIEWER_ROLES: RoleName[] = ['manager', 'plant_head', 'owner'];
 
+type HourRateRow = { machine_type: 'CNC' | 'VMC'; effective_month: string; hour_rate: number };
+type PartRateRow = {
+  job_id: number;
+  effective_month: string;
+  material_cost_per_piece: number | null;
+  selling_price_per_piece: number | null;
+};
+
+async function loadRateHistory(): Promise<{ hour_rates: HourRateRow[]; part_rates: PartRateRow[] }> {
+  const db = getDb();
+  const hour_rates = (await db
+    .prepare('SELECT machine_type, effective_month, hour_rate FROM machine_hour_rates ORDER BY machine_type, effective_month')
+    .all()) as HourRateRow[];
+  const part_rates = (await db
+    .prepare(
+      `SELECT job_id, effective_month, material_cost_per_piece, selling_price_per_piece
+       FROM part_rates ORDER BY job_id, effective_month`
+    )
+    .all()) as PartRateRow[];
+  return { hour_rates, part_rates };
+}
+
 async function loadCostRates(): Promise<CostRates> {
   const db = getDb();
-  const settings = await getSystemSettings();
-  const jobs = (await db
-    .prepare('SELECT id, material_cost_per_piece, selling_price_per_piece FROM jobs')
-    .all()) as Array<{ id: number; material_cost_per_piece: number | null; selling_price_per_piece: number | null }>;
+  const { hour_rates, part_rates } = await loadRateHistory();
+  const jobs = (await db.prepare('SELECT id FROM jobs').all()) as Array<{ id: number }>;
   // Each part's routing: its operations in order (sort order, then code), from the active standards.
   const routing = (await db
     .prepare(
@@ -136,20 +155,18 @@ async function loadCostRates(): Promise<CostRates> {
     .all()) as Array<{ job_id: number; operation_id: number }>;
   const opsByJob = new Map<number, number[]>();
   for (const r of routing) opsByJob.set(r.job_id, [...(opsByJob.get(r.job_id) ?? []), r.operation_id]);
+  const hourRates: CostRates['hourRates'] = {};
+  for (const h of hour_rates) (hourRates[h.machine_type] ??= []).push({ ...h, hour_rate: Number(h.hour_rate) });
   return {
-    hourRateByMachineType: { CNC: settings.cnc_hour_rate, VMC: settings.vmc_hour_rate },
+    hourRates,
     partRates: new Map(
-      jobs.map((j) => {
-        const ops = opsByJob.get(j.id) ?? [];
-        return [
-          j.id,
-          {
-            material_cost_per_piece: j.material_cost_per_piece === null ? null : Number(j.material_cost_per_piece),
-            selling_price_per_piece: j.selling_price_per_piece === null ? null : Number(j.selling_price_per_piece),
-            operation_ids: ops,
-          },
-        ];
-      })
+      jobs.map((j) => [
+        j.id,
+        {
+          operation_ids: opsByJob.get(j.id) ?? [],
+          history: part_rates.filter((p) => p.job_id === j.id),
+        },
+      ])
     ),
   };
 }
@@ -1621,10 +1638,13 @@ export function createApiRouter(): Router {
             (r) => ({
               job_code: r.job_code,
               part_name: r.part_name,
-              selling_price_per_piece: rates.partRates.get(r.job_id)?.selling_price_per_piece ?? null,
             }),
             'finished_parts'
-          ).map((p) => ({ ...p, ...partMargin(p.selling_price_per_piece, p.cost_per_good_piece) })),
+          ).map((p) => {
+            // Average selling price of the finished parts in the period (the price can change from month to month).
+            const selling_price_per_piece = p.finished_parts > 0 ? Math.round((p.output_value / p.finished_parts) * 100) / 100 : null;
+            return { ...p, selling_price_per_piece, ...partMargin(selling_price_per_piece, p.cost_per_good_piece) };
+          }),
           by_job_operation: byKey(
             (r) => `${r.job_code}__${r.operation_code}`,
             (r) => ({ job_code: r.job_code, part_name: r.part_name, operation_code: r.operation_code }),
@@ -1986,6 +2006,7 @@ export function createApiRouter(): Router {
         job_operation_standards,
         downtime_reasons,
         settings,
+        cost_rates: await loadRateHistory(),
         roles,
         users,
         audit_logs,
@@ -1994,6 +2015,11 @@ export function createApiRouter(): Router {
     }
   );
 
+  /**
+   * Save cost rates from a month on. Only values that differ from the rate already in force in that
+   * month are stored, so re-saving the same numbers changes nothing. A month before the current one
+   * is a correction of history and needs `correct_past_month: true`.
+   */
   router.put(
     '/owner/cost-rates',
     requireAuth,
@@ -2004,14 +2030,26 @@ export function createApiRouter(): Router {
         const n = Number(v);
         return Number.isFinite(n) && n >= 0 && n <= 10_000_000 ? Math.round(n * 100) / 100 : 'bad';
       };
+      const month = typeof req.body?.effective_month === 'string' ? req.body.effective_month : '';
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+        res.status(400).json({ error: 'Choose the month the rates start from (YYYY-MM).' });
+        return;
+      }
+      const currentMonth = getPlantTodayDate().slice(0, 7);
+      if (month < currentMonth && req.body?.correct_past_month !== true) {
+        res.status(400).json({
+          error: `${month} is a past month. Tick "Correct a past month" to change rates that were already used for costing.`,
+        });
+        return;
+      }
       const cnc = money(req.body?.cnc_hour_rate);
       const vmc = money(req.body?.vmc_hour_rate);
-      const jobs = Array.isArray(req.body?.jobs) ? req.body.jobs : [];
       if (cnc === 'bad' || vmc === 'bad') {
         res.status(400).json({ error: 'Machine hour rates must be numbers of 0 or more (or left empty).' });
         return;
       }
-      const jobUpdates: Array<{ id: number; material: number | null; price: number | null }> = [];
+      const jobs = Array.isArray(req.body?.jobs) ? req.body.jobs : [];
+      const parts: Array<{ id: number; material: number | null; price: number | null }> = [];
       for (const j of jobs) {
         const id = Number(j?.id);
         const material = money(j?.material_cost_per_piece);
@@ -2020,37 +2058,65 @@ export function createApiRouter(): Router {
           res.status(400).json({ error: 'Each part needs a valid material cost and selling price (0 or more, or empty).' });
           return;
         }
-        jobUpdates.push({ id, material, price });
+        parts.push({ id, material, price });
       }
+
       const db = getDb();
-      const before = {
-        settings: await getSystemSettings(),
-        jobs: await db.prepare('SELECT id, job_code, material_cost_per_piece, selling_price_per_piece FROM jobs').all(),
-      };
+      const history = await loadRateHistory();
+      const changes: Array<Record<string, unknown>> = [];
       try {
         await db.exec('BEGIN');
-        await db.prepare('UPDATE system_settings SET cnc_hour_rate = ?, vmc_hour_rate = ? WHERE id = 1').run(cnc, vmc);
-        for (const u of jobUpdates) {
+        for (const [type, value] of [['CNC', cnc], ['VMC', vmc]] as const) {
+          if (value === null) continue; // empty = keep what is in force
+          const inForce = rateForMonth(history.hour_rates.filter((h) => h.machine_type === type), month);
+          if (inForce && Number(inForce.hour_rate) === value) continue;
           await db
-            .prepare('UPDATE jobs SET material_cost_per_piece = ?, selling_price_per_piece = ? WHERE id = ?')
-            .run(u.material, u.price, u.id);
+            .prepare(
+              `INSERT INTO machine_hour_rates (machine_type, effective_month, hour_rate, set_by) VALUES (?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE hour_rate = VALUES(hour_rate), set_by = VALUES(set_by)`
+            )
+            .run(type, month, value, req.user!.id);
+          changes.push({ machine_type: type, from: inForce ? Number(inForce.hour_rate) : null, to: value });
         }
-        await db
-          .prepare(
-            `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
-             VALUES ('system_settings', 1, 'COST_RATES_UPDATED', ?, ?, ?, 'Owner updated cost rates.')`
-          )
-          .run(
-            req.user!.id,
-            JSON.stringify({
-              cnc_hour_rate: before.settings.cnc_hour_rate,
-              vmc_hour_rate: before.settings.vmc_hour_rate,
-              jobs: before.jobs,
-            }),
-            JSON.stringify({ cnc_hour_rate: cnc, vmc_hour_rate: vmc, jobs: jobUpdates })
-          );
+        for (const p of parts) {
+          const inForce = rateForMonth(history.part_rates.filter((r) => r.job_id === p.id), month);
+          const oldMaterial = inForce?.material_cost_per_piece ?? null;
+          const oldPrice = inForce?.selling_price_per_piece ?? null;
+          // An empty field keeps the value in force; every stored row is a complete pair.
+          const material = p.material ?? (oldMaterial === null ? null : Number(oldMaterial));
+          const price = p.price ?? (oldPrice === null ? null : Number(oldPrice));
+          if (material === (oldMaterial === null ? null : Number(oldMaterial)) && price === (oldPrice === null ? null : Number(oldPrice))) continue;
+          await db
+            .prepare(
+              `INSERT INTO part_rates (job_id, effective_month, material_cost_per_piece, selling_price_per_piece, set_by)
+               VALUES (?, ?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE material_cost_per_piece = VALUES(material_cost_per_piece),
+                 selling_price_per_piece = VALUES(selling_price_per_piece), set_by = VALUES(set_by)`
+            )
+            .run(p.id, month, material, price, req.user!.id);
+          changes.push({ job_id: p.id, material: { from: oldMaterial, to: material }, price: { from: oldPrice, to: price } });
+        }
+        if (changes.length > 0) {
+          await db
+            .prepare(
+              `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+               VALUES ('cost_rates', 0, 'COST_RATES_UPDATED', ?, NULL, ?, ?)`
+            )
+            .run(
+              req.user!.id,
+              JSON.stringify({ effective_month: month, changes }),
+              month < currentMonth
+                ? `Owner corrected cost rates for a past month (from ${month}).`
+                : `Owner set cost rates from ${month}.`
+            );
+        }
         await db.exec('COMMIT');
-        res.json({ message: 'Cost rates saved.' });
+        res.json({
+          message:
+            changes.length === 0
+              ? `No changes: these rates are already in force for ${month}.`
+              : `Saved ${changes.length} rate change${changes.length === 1 ? '' : 's'} from ${month}. Earlier months keep their own rates.`,
+        });
       } catch (err) {
         await db.exec('ROLLBACK');
         throw err;

@@ -48,6 +48,14 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Cost rates by month (PR #23)**
+- **Problem:** there was one current price per part. When the owner changed a price, every past month was re-valued at the new price, so last month's output value, margins and lost sales changed without anyone noticing.
+- **Considered:** making the owner re-enter all rates every month. Rejected, because a forgotten month would show ₹0 and re-typing 20 numbers a month invites typing mistakes.
+- **Chosen:** rates "effective from" a month, as in accounting software. A month uses the latest rate on or before it, rates carry forward, a change never touches earlier months, and correcting a past month needs an explicit tick and is audited.
+- New tables `machine_hour_rates` and `part_rates` (migration `sql/012_add_rate_history.sql`, which copies existing rates and drops the old columns). Cost Rates form: a month picker, rates in force for that month, and the history under each rate.
+- **Checked:** migrating the synthetic-year database gave the same figures to the rupee. A price correction from June changed June only, not April or May. Re-saving the same numbers stored nothing, a supervisor got 403, a fresh install plus the generator gave the same figures, and a batch delete kept a price the owner had changed.
+- 4 new tests (91 TypeScript tests): latest rate on or before the month, each month at its own price, each month's hour rate, missing rate before the first month.
+
 **Output value, part margins and a "why" for the monthly AI report (PR #22)**
 - **Output value** (finished parts × selling price) on Cost of Losses, with a monthly column and the change from the previous month. Labelled as the value of what was made, not invoiced sales, which the system does not record.
 - **Part Margins** table on Job & Operations: selling price, cost per finished part, margin in ₹ and %, lowest first; a negative margin is marked "loss".
@@ -130,7 +138,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [x] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [x] Automated tests for the calculations, costs and the forecast (87 TypeScript + 17 Python tests, run on every pull request)
+- [x] Automated tests for the calculations, costs and the forecast (91 TypeScript + 17 Python tests, run on every pull request)
 - [x] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -148,7 +156,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`, `sql/010_add_cost_rates.sql`, `sql/011_add_synthetic_batches.sql`.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`, `sql/010_add_cost_rates.sql`, `sql/011_add_synthetic_batches.sql`, `sql/012_add_rate_history.sql`.
 
 ### Step 3: Configure `.env`
 Open **PowerShell** in the project folder:
@@ -217,6 +225,8 @@ Type a new starting password twice (it is not shown on screen). The owner signs 
 | `system_settings` | Configurable plant rules: `productive_hours_per_shift` (default `8.00`), `shift_duration_hours` (default `12.00`), `retention_months` (default `18`). |
 | `machines` | Configurable CNC and VMC machine master list (`CNC-1`..`CNC-8`, `VMC-1`, `VMC-2`). |
 | `jobs` | Configurable 2-Wheeler / 3-Wheeler component master list (`job_code`, `part_name`, `vehicle_segment`). |
+| `machine_hour_rates` | Machine hour rate for CNC and VMC, each from the month it starts (`effective_month`). |
+| `part_rates` | Material cost and selling price per piece for each part, each from the month it starts (`effective_month`). |
 | `operations` | Standard operation codes (`OP-10`, `OP-20`, etc.). |
 | `job_operation_standards` | Standard cycle time (seconds/part) mapped per `Job + Operation` (`UNIQUE(job_id, operation_id)`). |
 | `downtime_reasons` | Configurable stoppage reasons; `requires_note = 1` forces an operator note (e.g. `Other`). |
@@ -260,6 +270,15 @@ All of these use the same filtered records as the rest of the dashboard and are 
 
 Visible only to the **owner, plant head and manager** (the API leaves them out for everyone else). The owner sets the rates under **Master Data & Settings → Cost Rates**: a machine hour rate for CNC and for VMC (power, tooling, maintenance and the operator's wage share for one machine hour), and a material cost and selling price per piece for each part.
 
+**Rates by month ("effective from").** Every rate is saved with the month it starts from, in two tables (`machine_hour_rates`, `part_rates`). Each shift entry is costed with the rates of **its own month**: the latest rate whose start month is on or before it.
+- A rate **carries forward** until it is changed, so the owner types a rate only when it actually changes. Saving the same numbers again stores nothing.
+- A later change **never re-values earlier months.** Example: shaft ₹150 from Nov 2025, ₹170 from Jan 2026. November stays at ₹150 for good, and January onwards uses ₹170.
+- Changing a **past** month is a correction of history. The form asks for a "Correct a past month" tick, and the change re-values that month and the ones after it, up to the next rate change.
+- Every change is audited as `COST_RATES_UPDATED` (month, old and new values, owner).
+- A month before a rate's first start month has no rate. Its entries are counted in the amber "missing rate" note.
+- The Cost Rates form shows the rates in force for the chosen month and each rate's history ("₹22 / ₹60 from Dec 2025 → ₹22 / ₹70 from Jun 2026").
+- Upgrading: `sql/012_add_rate_history.sql` copies the rates already entered as starting from the first month with entries, then removes the old single-value columns. The figures stay exactly the same (checked on the synthetic year).
+
 - **Scrap cost** = rejected pieces × (material cost + cycle time in hours × machine hour rate). A scrapped part wastes its material *and* the machine time spent on it.
 - **Downtime cost** = downtime hours (counted up to the planned hours) × machine hour rate.
 - **One part, several operations:** a part passes OP-10 → OP-20 (→ OP-30 on a VMC), and the same piece appears in one shift entry per operation. So material is counted **once, at the part's first operation**, and lost sales **once, at its last operation** (the routing comes from the part's active cycle-time standards, in operation order).
@@ -271,7 +290,7 @@ Visible only to the **owner, plant head and manager** (the API leaves them out f
 - **Margin per part** = selling price − cost per finished part (also as % of the selling price). Example: sells for ₹150, costs ₹78 → margin ₹72 = 48%. It shows which parts are worth the machine time; a negative margin (shown in red as "loss") means every piece costs more to make than it sells for. Shown in **Part Margins** on Job & Operations, lowest margin first.
 - Downtime cost and lost sales value describe the **same lost time from two sides** (what the idle machine cost, and what the missing parts would have sold for), so they are **never added together**.
 - Records whose part or machine type has no rate yet are counted and shown in an amber note, so a missing rate never silently makes costs look smaller.
-- Shown as: Cost of Losses (overview, with a monthly table), Machine Costs, Part Margins and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
+- Shown as: Cost of Losses (overview, with a monthly table), Machine Costs, Part Margins and Part Costs. Part Margins shows the average selling price of the finished parts when the price changed within the filtered period.
 
 ### What the system calculates vs what the AI explains
 
@@ -373,7 +392,7 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 
 **Result (seed 2026):** about 6,200 entries; OEE about 74% (Availability 90% × Performance 84% × Quality 98%); production efficiency about 74%; reject rate about 2.1%; the biggest downtime causes are no load, power cuts and tool changes.
 
-**Sample cost rates (assumptions, not real prices).** The generator fills these only where the owner has not set a rate:
+**Sample cost rates (assumptions, not real prices).** The generator sets these from the batch's first month, only for a machine type or part that has no rate at all; deleting the batch removes them unless the owner has changed them:
 
 | Rate | Value |
 |---|---|

@@ -1,19 +1,22 @@
 /** Cost formulas, in rupees. Expected numbers are worked out by hand in the comments. */
 import { describe, expect, it } from 'vitest';
-import { calculateCosts, partMargin, type CostRates, type CostableRecord } from '../server/costs.ts';
+import { calculateCosts, partMargin, rateForMonth, type CostRates, type CostableRecord } from '../server/costs.ts';
 
+// Rates in force from January 2026 (all test shifts below are in June unless a date is given).
 // CNC hour rate ₹600; part 1 has ONE operation (10): material ₹50 a piece, sells for ₹200 a piece.
 // Part 3 has TWO operations, 10 then 20 (like OP-10 → OP-20): material ₹50, sells for ₹200.
+const FROM_JAN = { effective_month: '2026-01', material_cost_per_piece: 50, selling_price_per_piece: 200 };
 const rates: CostRates = {
-  hourRateByMachineType: { CNC: 600, VMC: null },
+  hourRates: { CNC: [{ effective_month: '2026-01', hour_rate: 600 }] },
   partRates: new Map([
-    [1, { material_cost_per_piece: 50, selling_price_per_piece: 200, operation_ids: [10] }],
-    [3, { material_cost_per_piece: 50, selling_price_per_piece: 200, operation_ids: [10, 20] }],
+    [1, { operation_ids: [10], history: [FROM_JAN] }],
+    [3, { operation_ids: [10, 20], history: [FROM_JAN] }],
   ]),
 };
 
 function rec(over: Partial<CostableRecord>): CostableRecord {
   return {
+    production_date: '2026-06-15',
     job_id: 1,
     operation_id: 10,
     machine_type: 'CNC',
@@ -140,6 +143,60 @@ describe('output value and margin', () => {
   });
 });
 
+describe('rates by month (effective from)', () => {
+  // Price of part 1: ₹150 from Nov 2025, ₹170 from Jan 2026. CNC: ₹600 from Nov 2025, ₹700 from Mar 2026.
+  const monthly: CostRates = {
+    hourRates: {
+      CNC: [
+        { effective_month: '2026-03', hour_rate: 700 },
+        { effective_month: '2025-11', hour_rate: 600 },
+      ],
+    },
+    partRates: new Map([
+      [
+        1,
+        {
+          operation_ids: [10],
+          history: [
+            { effective_month: '2025-11', material_cost_per_piece: 50, selling_price_per_piece: 150 },
+            { effective_month: '2026-01', material_cost_per_piece: 50, selling_price_per_piece: 170 },
+          ],
+        },
+      ],
+    ]),
+  };
+
+  it('uses the latest rate on or before the month, in any order', () => {
+    const cnc = monthly.hourRates.CNC;
+    expect(rateForMonth(cnc, '2025-11')?.hour_rate).toBe(600);
+    expect(rateForMonth(cnc, '2026-02')?.hour_rate).toBe(600); // carried forward, nothing re-typed
+    expect(rateForMonth(cnc, '2026-03')?.hour_rate).toBe(700);
+    expect(rateForMonth(cnc, '2026-12')?.hour_rate).toBe(700);
+    expect(rateForMonth(cnc, '2025-10')).toBeNull(); // before the first rate
+  });
+
+  it('values each month at its own price: a later change does not touch earlier months', () => {
+    // November: 350 × ₹150 = ₹52,500 — the same before and after the January price change exists
+    const nov = rec({ production_date: '2025-11-20' });
+    expect(calculateCosts([nov], monthly).output_value).toBe(52500);
+    // January: 350 × ₹170 = ₹59,500
+    const jan = rec({ production_date: '2026-01-20' });
+    expect(calculateCosts([jan], monthly).output_value).toBe(59500);
+    // both together: ₹52,500 + ₹59,500 = ₹1,12,000 (not 700 × ₹170 = ₹1,19,000)
+    expect(calculateCosts([nov, jan], monthly).output_value).toBe(112000);
+  });
+
+  it('uses each month\'s machine hour rate for downtime cost', () => {
+    // 40 min ÷ 60 × ₹600 = ₹400 in February; × ₹700 = ₹466.67 in March
+    expect(calculateCosts([rec({ production_date: '2026-02-10' })], monthly).downtime_cost).toBe(400);
+    expect(calculateCosts([rec({ production_date: '2026-03-10' })], monthly).downtime_cost).toBe(466.67);
+  });
+
+  it('counts an entry from before the first rate as missing a rate', () => {
+    expect(calculateCosts([rec({ production_date: '2025-10-15' })], monthly).records_missing_rates).toBe(1);
+  });
+});
+
 describe('cost rules', () => {
   it('counts downtime only up to the planned hours', () => {
     // 600 min of downtime in an 8 h (480 min) plan → 480 ÷ 60 × ₹600 = ₹4,800, not ₹6,000
@@ -182,6 +239,7 @@ describe('cost rules', () => {
   it('returns zeros for no records', () => {
     expect(calculateCosts([], rates)).toEqual({
       output_value: 0,
+      finished_parts: 0,
       scrap_cost: 0,
       downtime_cost: 0,
       lost_sales_value: 0,

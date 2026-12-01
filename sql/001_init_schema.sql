@@ -36,8 +36,6 @@ CREATE TABLE IF NOT EXISTS system_settings (
   productive_hours_per_shift DECIMAL(5,2) NOT NULL DEFAULT 8.00,
   shift_duration_hours DECIMAL(5,2) NOT NULL DEFAULT 12.00,
   retention_months INT NOT NULL DEFAULT 18,
-  cnc_hour_rate DECIMAL(10,2) NULL,
-  vmc_hour_rate DECIMAL(10,2) NULL,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_settings_single_row CHECK (id = 1)
 ) ENGINE=InnoDB;
@@ -57,11 +55,37 @@ CREATE TABLE IF NOT EXISTS jobs (
   job_code VARCHAR(40) NOT NULL UNIQUE,
   part_name VARCHAR(140) NOT NULL,
   vehicle_segment ENUM('Two-Wheeler', 'Three-Wheeler', 'Shared') NOT NULL,
-  material_cost_per_piece DECIMAL(10,2) NULL,
-  selling_price_per_piece DECIMAL(10,2) NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   is_demo TINYINT(1) NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+-- Cost rates with the month they start from. A month uses the latest rate whose
+-- effective_month is on or before it, so a price is typed only when it changes and
+-- a later change never re-values earlier months.
+CREATE TABLE IF NOT EXISTS machine_hour_rates (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  machine_type ENUM('CNC', 'VMC') NOT NULL,
+  effective_month CHAR(7) NOT NULL,
+  hour_rate DECIMAL(10,2) NOT NULL,
+  set_by INT NULL,
+  set_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_hour_rate_month (machine_type, effective_month),
+  CONSTRAINT chk_hour_rate_nonneg CHECK (hour_rate >= 0),
+  CONSTRAINT fk_hour_rate_user FOREIGN KEY (set_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS part_rates (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  job_id INT NOT NULL,
+  effective_month CHAR(7) NOT NULL,
+  material_cost_per_piece DECIMAL(10,2) NULL,
+  selling_price_per_piece DECIMAL(10,2) NULL,
+  set_by INT NULL,
+  set_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_part_rate_month (job_id, effective_month),
+  CONSTRAINT fk_part_rate_job FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+  CONSTRAINT fk_part_rate_user FOREIGN KEY (set_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS operations (

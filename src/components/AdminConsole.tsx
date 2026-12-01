@@ -14,6 +14,7 @@ import type {
   SupervisorOperatorMatrixRow,
   SupervisorPermissionSummary,
   SystemSettings,
+  CostRateHistory,
 } from '../types.ts';
 
 interface OwnerOverviewPayload {
@@ -23,6 +24,7 @@ interface OwnerOverviewPayload {
   job_operation_standards: JobOperationStandard[];
   downtime_reasons: DowntimeReason[];
   settings: SystemSettings;
+  cost_rates: CostRateHistory;
   roles: Array<{ id: number; role_key: string; display_name: string; description: string }>;
   users: Array<{
     id: number;
@@ -700,7 +702,7 @@ export function AdminConsole({ activeTab, onMetaUpdated }: OwnerConsoleProps) {
 
           <CostRatesForm
             jobs={data.jobs}
-            settings={data.settings}
+            history={data.cost_rates}
             onSaved={async (text) => {
               setMessage({ type: 'success', text });
               await loadOwnerData();

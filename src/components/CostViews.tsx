@@ -237,7 +237,8 @@ export function PartMarginTable({ costs }: { costs: DashboardCosts }) {
         <p className={`text-xs mt-0.5 ${muted}`}>
           Margin = selling price − cost to make one finished part: what each part earns after paying for its material
           and machine time. Lowest margin first; a negative margin (marked "loss") means every piece costs more to make
-          than it sells for. Parts with no finished pieces in the period have no cost per part and show "–".
+          than it sells for. Each month uses its own prices, so when a price changed during the filtered period the selling
+          price shown is the average over the finished parts. Parts with no finished pieces in the period show "–".
         </p>
       </div>
       <MissingRatesNote costs={costs.summary} />
