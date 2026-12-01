@@ -17,3 +17,5 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npx tsc --noEmit
       - run: npm test
+      - name: Python tests (synthetic data generator)
+        run: python3 -m unittest discover -s tests/python -v

@@ -232,3 +232,23 @@ CREATE TABLE IF NOT EXISTS password_reset_requests (
   CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id),
   CONSTRAINT fk_reset_handler FOREIGN KEY (handled_by) REFERENCES users(id)
 ) ENGINE=InnoDB;
+
+-- Synthetic data batches (scripts/generate_synthetic_data.py). The app never reads these.
+CREATE TABLE IF NOT EXISTS synthetic_batches (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  random_seed INT NOT NULL,
+  summary_json JSON NOT NULL,
+  rates_set_json JSON NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS synthetic_batch_rows (
+  batch_id INT NOT NULL,
+  table_name ENUM('production_records', 'shift_allocations') NOT NULL,
+  row_id INT NOT NULL,
+  PRIMARY KEY (table_name, row_id),
+  INDEX idx_synthetic_batch (batch_id),
+  CONSTRAINT fk_synthetic_batch FOREIGN KEY (batch_id) REFERENCES synthetic_batches(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

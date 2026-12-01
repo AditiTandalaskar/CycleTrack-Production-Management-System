@@ -1,12 +1,50 @@
 import { useState } from 'react';
 import type { DashboardPayload } from '../types.ts';
 
+/** More days than this are shown as weekly totals, so the bars stay readable. */
+export const WEEKLY_CHART_THRESHOLD_DAYS = 60;
+
+type TrendRow = DashboardPayload['daily_trend'][number];
+
+/** Monday of the week a date falls in (YYYY-MM-DD). */
+function weekStart(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  const shift = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - shift);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Sums target and good output per week; efficiency from the sums. */
+export function toWeekly(data: TrendRow[]): TrendRow[] {
+  const map = new Map<string, TrendRow>();
+  for (const d of data) {
+    const key = weekStart(d.production_date);
+    const w = map.get(key);
+    if (w) {
+      w.total_target += d.total_target;
+      w.total_good_output += d.total_good_output;
+    } else {
+      map.set(key, { ...d, production_date: key });
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => a.production_date.localeCompare(b.production_date))
+    .map((w) => ({
+      ...w,
+      overall_production_efficiency:
+        w.total_target > 0 ? Number(((w.total_good_output / w.total_target) * 100).toFixed(2)) : null,
+    }));
+}
+
 export function DailyTargetVsGoodChart({
-  data,
+  data: rawData,
 }: {
   data: DashboardPayload['daily_trend'];
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const weekly = rawData.length > WEEKLY_CHART_THRESHOLD_DAYS;
+  const data = weekly ? toWeekly(rawData) : rawData;
+  const labelEvery = Math.max(1, Math.ceil(data.length / 14));
 
   if (data.length === 0) {
     return (
@@ -50,7 +88,7 @@ export function DailyTargetVsGoodChart({
         </div>
         {hoveredIdx !== null && data[hoveredIdx] && (
           <div className="text-xs font-mono text-[#0B1F3A] dark:text-white">
-            {data[hoveredIdx].production_date}: Target {data[hoveredIdx].total_target.toLocaleString()} pcs · Good{' '}
+            {weekly ? `Week of ${data[hoveredIdx].production_date}` : data[hoveredIdx].production_date}: Target {data[hoveredIdx].total_target.toLocaleString()} pcs · Good{' '}
             {data[hoveredIdx].total_good_output.toLocaleString()} pcs · Efficiency{' '}
             {data[hoveredIdx].overall_production_efficiency !== null
               ? `${data[hoveredIdx].overall_production_efficiency}%`
@@ -140,7 +178,7 @@ export function DailyTargetVsGoodChart({
                 fill="currentColor"
                 opacity="0.8"
               >
-                {d.production_date.slice(5)}
+                {idx % labelEvery === 0 ? d.production_date.slice(5) : ''}
               </text>
             </g>
           );
