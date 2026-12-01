@@ -28,6 +28,8 @@ export interface Job {
   job_code: string;
   part_name: string;
   vehicle_segment: 'Two-Wheeler' | 'Three-Wheeler' | 'Shared';
+  material_cost_per_piece?: number | null;
+  selling_price_per_piece?: number | null;
   is_active: number;
 }
 
@@ -68,6 +70,8 @@ export interface SystemSettings {
   productive_hours_per_shift: number;
   shift_duration_hours: number;
   retention_months: number;
+  cnc_hour_rate?: number | null;
+  vmc_hour_rate?: number | null;
   updated_at: string;
 }
 
@@ -220,7 +224,25 @@ export interface ShiftAllocation {
   note: string;
 }
 
+export interface CostMetrics {
+  scrap_cost: number;
+  downtime_cost: number;
+  lost_sales_value: number;
+  production_cost: number;
+  cost_per_good_piece: number | null;
+  records_missing_rates: number;
+}
+
+export interface DashboardCosts {
+  summary: CostMetrics;
+  by_month: Array<CostMetrics & { month: string }>;
+  by_machine: Array<CostMetrics & { machine_id: number; machine_code: string; machine_type: string }>;
+  by_job_operation: Array<CostMetrics & { job_code: string; part_name: string; operation_code: string }>;
+}
+
 export interface DashboardPayload {
+  /** Present only for the manager, plant head and owner. */
+  costs: DashboardCosts | null;
   summary: AggregatedMetrics;
   shift_breakdown: Array<
     AggregatedMetrics & {

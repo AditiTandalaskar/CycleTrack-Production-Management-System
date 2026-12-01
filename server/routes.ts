@@ -2,6 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { getDb } from './db.ts';
 import { checkRecord, describeFlags } from './dataChecks.ts';
 import { BREAKDOWN_REASON_CODE, buildPareto, calculateReliability } from './calculations.ts';
+import { calculateCosts, type CostRates } from './costs.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -106,7 +107,24 @@ async function getSystemSettings() {
     productive_hours_per_shift: number;
     shift_duration_hours: number;
     retention_months: number;
+    cnc_hour_rate: number | null;
+    vmc_hour_rate: number | null;
     updated_at: string;
+  };
+}
+
+/** Roles that may see money figures. */
+const COST_VIEWER_ROLES: RoleName[] = ['manager', 'plant_head', 'owner'];
+
+async function loadCostRates(): Promise<CostRates> {
+  const db = getDb();
+  const settings = await getSystemSettings();
+  const jobs = (await db
+    .prepare('SELECT id, material_cost_per_piece, selling_price_per_piece FROM jobs')
+    .all()) as Array<{ id: number; material_cost_per_piece: number | null; selling_price_per_piece: number | null }>;
+  return {
+    hourRateByMachineType: { CNC: settings.cnc_hour_rate, VMC: settings.vmc_hour_rate },
+    partRates: new Map(jobs.map((j) => [j.id, j])),
   };
 }
 
@@ -1539,7 +1557,38 @@ export function createApiRouter(): Router {
         await db.prepare("SELECT COUNT(*) AS cnt FROM correction_requests WHERE status = 'PENDING'").get() as { cnt: number }
       ).cnt;
 
+      // Money figures: only for the manager, plant head and owner.
+      let costs = null;
+      if (COST_VIEWER_ROLES.includes(req.user!.role)) {
+        const rates = await loadCostRates();
+        const byKey = <T,>(keyOf: (r: RawRecordRow) => string, meta: (r: RawRecordRow) => T) => {
+          const map = new Map<string, RawRecordRow[]>();
+          for (const r of rows) {
+            const k = keyOf(r);
+            const list = map.get(k) ?? [];
+            list.push(r);
+            map.set(k, list);
+          }
+          return Array.from(map.entries())
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([, group]) => ({ ...meta(group[0]), ...calculateCosts(group, rates) }));
+        };
+        costs = {
+          summary: calculateCosts(rows, rates),
+          by_month: byKey((r) => r.production_date.slice(0, 7), (r) => ({ month: r.production_date.slice(0, 7) })),
+          by_machine: byKey(
+            (r) => r.machine_code,
+            (r) => ({ machine_id: r.machine_id, machine_code: r.machine_code, machine_type: r.machine_type })
+          ),
+          by_job_operation: byKey(
+            (r) => `${r.job_code}__${r.operation_code}`,
+            (r) => ({ job_code: r.job_code, part_name: r.part_name, operation_code: r.operation_code })
+          ),
+        };
+      }
+
       res.json({
+        costs,
         summary,
         shift_breakdown,
         daily_trend,
@@ -1869,6 +1918,70 @@ export function createApiRouter(): Router {
         audit_logs,
         ...(await queryOwnerOversight()),
       });
+    }
+  );
+
+  router.put(
+    '/owner/cost-rates',
+    requireAuth,
+    requireRoles('owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const money = (v: unknown): number | null | 'bad' => {
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 && n <= 10_000_000 ? Math.round(n * 100) / 100 : 'bad';
+      };
+      const cnc = money(req.body?.cnc_hour_rate);
+      const vmc = money(req.body?.vmc_hour_rate);
+      const jobs = Array.isArray(req.body?.jobs) ? req.body.jobs : [];
+      if (cnc === 'bad' || vmc === 'bad') {
+        res.status(400).json({ error: 'Machine hour rates must be numbers of 0 or more (or left empty).' });
+        return;
+      }
+      const jobUpdates: Array<{ id: number; material: number | null; price: number | null }> = [];
+      for (const j of jobs) {
+        const id = Number(j?.id);
+        const material = money(j?.material_cost_per_piece);
+        const price = money(j?.selling_price_per_piece);
+        if (!Number.isInteger(id) || material === 'bad' || price === 'bad') {
+          res.status(400).json({ error: 'Each part needs a valid material cost and selling price (0 or more, or empty).' });
+          return;
+        }
+        jobUpdates.push({ id, material, price });
+      }
+      const db = getDb();
+      const before = {
+        settings: await getSystemSettings(),
+        jobs: await db.prepare('SELECT id, job_code, material_cost_per_piece, selling_price_per_piece FROM jobs').all(),
+      };
+      try {
+        await db.exec('BEGIN');
+        await db.prepare('UPDATE system_settings SET cnc_hour_rate = ?, vmc_hour_rate = ? WHERE id = 1').run(cnc, vmc);
+        for (const u of jobUpdates) {
+          await db
+            .prepare('UPDATE jobs SET material_cost_per_piece = ?, selling_price_per_piece = ? WHERE id = ?')
+            .run(u.material, u.price, u.id);
+        }
+        await db
+          .prepare(
+            `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+             VALUES ('system_settings', 1, 'COST_RATES_UPDATED', ?, ?, ?, 'Owner updated cost rates.')`
+          )
+          .run(
+            req.user!.id,
+            JSON.stringify({
+              cnc_hour_rate: before.settings.cnc_hour_rate,
+              vmc_hour_rate: before.settings.vmc_hour_rate,
+              jobs: before.jobs,
+            }),
+            JSON.stringify({ cnc_hour_rate: cnc, vmc_hour_rate: vmc, jobs: jobUpdates })
+          );
+        await db.exec('COMMIT');
+        res.json({ message: 'Cost rates saved.' });
+      } catch (err) {
+        await db.exec('ROLLBACK');
+        throw err;
+      }
     }
   );
 

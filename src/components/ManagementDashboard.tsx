@@ -9,6 +9,7 @@ import type {
 } from '../types.ts';
 import { formatMinutesAsHoursAndMins } from '../utils/calculations.ts';
 import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx';
+import { CostOverview, MachineCostTable, PartCostTable } from './CostViews.tsx';
 
 export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'people' | 'records';
 
@@ -431,6 +432,8 @@ export function ManagementDashboard({
             </div>
           </section>
 
+          {dashboard.costs && <CostOverview costs={dashboard.costs} />}
+
           <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
               <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
@@ -616,11 +619,14 @@ export function ManagementDashboard({
             </table>
           </div>
         </section>
+
+        {dashboard.costs && <MachineCostTable costs={dashboard.costs} />}
         </div>
       )}
 
       {/* VIEW 3: JOB & OPERATION ANALYSIS */}
       {activeTab === 'jobs' && dashboard && (
+        <div className="space-y-6">
         <section className="bg-white dark:bg-[#0D1E36] border border-[#DCE7F3] dark:border-[#1A3152] rounded-xl overflow-hidden">
           <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
             <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">
@@ -686,6 +692,9 @@ export function ManagementDashboard({
             </table>
           </div>
         </section>
+
+        {dashboard.costs && <PartCostTable costs={dashboard.costs} />}
+        </div>
       )}
 
       {/* VIEW 4: DOWNTIME ANALYSIS */}
