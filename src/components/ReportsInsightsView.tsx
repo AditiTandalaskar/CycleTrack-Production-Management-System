@@ -704,6 +704,23 @@ export function ReportsInsightsView({ user }: ReportsInsightsViewProps) {
                     </td>
                   </tr>
                   <tr>
+                    <td className="py-2.5 px-4 font-medium">
+                      Standard Hours Earned
+                      <div className="font-normal text-[11px] text-[#556F8C] dark:text-[#9FB8D6]">
+                        Good pieces × standard cycle time: output by work content, steady when the job mix changes
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
+                      {monthly.current.summary.standard_hours_earned.toLocaleString()} h
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {monthly.previous.summary.standard_hours_earned.toLocaleString()} h
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                      {formatSignedDelta(monthly.deltas.standard_hours_earned_delta, ' h')}
+                    </td>
+                  </tr>
+                  <tr>
                     <td className="py-2.5 px-4 font-medium">Target Quantity</td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       {monthly.current.summary.total_target.toLocaleString()} pcs

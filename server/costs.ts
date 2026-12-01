@@ -16,6 +16,8 @@
  *  - Scrap cost       = rejected pieces × (material cost + machine time per piece × hour rate)
  *                       (a scrapped piece always wastes its material, at any operation)
  *  - Downtime cost    = downtime hours (up to the planned hours) × hour rate
+ *  - Output value     = good pieces × selling price, LAST operation only (value of what was finished,
+ *                       at the owner's selling price; not invoiced sales, which the system does not record)
  *  - Lost sales value = shortfall pieces × selling price, LAST operation only
  *  - Production cost  = planned hours × hour rate + pieces made × material cost (material at the FIRST operation only)
  *  - Cost per good piece, two bases:
@@ -63,6 +65,7 @@ export interface CostableRecord {
 }
 
 export interface CostMetrics {
+  output_value: number;
   scrap_cost: number;
   downtime_cost: number;
   lost_sales_value: number;
@@ -82,6 +85,7 @@ export function calculateCosts(
   let scrap = 0;
   let downtime = 0;
   let lostSales = 0;
+  let outputValue = 0;
   let production = 0;
   let good = 0;
   let missing = 0;
@@ -108,7 +112,10 @@ export function calculateCosts(
 
     scrap += r.rejected_qty * (mat + (r.cycle_time_seconds / 3600) * rate);
     downtime += (Math.min(r.total_downtime_minutes, plannedMinutes) / 60) * rate;
-    if (isLast) lostSales += Math.max(r.target_quantity - r.good_actual_qty, 0) * (price ?? 0);
+    if (isLast) {
+      lostSales += Math.max(r.target_quantity - r.good_actual_qty, 0) * (price ?? 0);
+      outputValue += r.good_actual_qty * (price ?? 0);
+    }
     production += cost;
     good += r.good_actual_qty;
     const ops = byPartOp.get(r.job_id) ?? new Map<number, { cost: number; good: number }>();
@@ -137,6 +144,7 @@ export function calculateCosts(
   }
 
   return {
+    output_value: round2(outputValue),
     scrap_cost: round2(scrap),
     downtime_cost: round2(downtime),
     lost_sales_value: round2(lostSales),
@@ -144,4 +152,24 @@ export function calculateCosts(
     cost_per_good_piece: costPerPiece === null ? null : round2(costPerPiece),
     records_missing_rates: missing,
   };
+}
+
+export interface PartMargin {
+  /** selling price − cost per finished part, in ₹ */
+  margin: number | null;
+  /** margin ÷ selling price, in % */
+  margin_percent: number | null;
+}
+
+/**
+ * Margin = what one part earns after paying what it cost to make.
+ * Example: sells for ₹150, costs ₹78 → margin ₹72, which is 48% of the price.
+ * Negative when a part costs more to make than it sells for.
+ */
+export function partMargin(sellingPrice: number | null, costPerFinishedPart: number | null): PartMargin {
+  if (sellingPrice === null || costPerFinishedPart === null || sellingPrice <= 0) {
+    return { margin: null, margin_percent: null };
+  }
+  const margin = sellingPrice - costPerFinishedPart;
+  return { margin: round2(margin), margin_percent: round2((margin / sellingPrice) * 100) };
 }

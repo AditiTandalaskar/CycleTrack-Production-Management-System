@@ -98,6 +98,8 @@ export interface MonthlyPeriodSummary {
     active_days: number;
     machines_active: number;
     operators_active: number;
+    /** Σ good pieces × standard cycle time ÷ 3600: output by work content, steady when the job mix changes. */
+    standard_hours_earned: number;
   };
   shift_breakdown: Array<AggregatedMetrics & { shift_code: 'DAY' | 'NIGHT' }>;
   downtime_by_reason: DowntimeAggRow[];
@@ -123,6 +125,8 @@ export interface MonthlyComparisonSnapshot {
   previous: MonthlyPeriodSummary;
   deltas: {
     good_output_delta: number;
+    standard_hours_earned_delta: number;
+    active_days_delta: number;
     target_delta: number;
     rejects_delta: number;
     shortfall_delta: number;
@@ -548,6 +552,7 @@ async function summarizeMonthRows(monthKey: string, rows: RawRecordRow[]): Promi
       active_days: new Set(rows.map((r) => r.production_date)).size,
       machines_active: new Set(rows.map((r) => r.machine_code)).size,
       operators_active: new Set(rows.map((r) => r.operator_code)).size,
+      standard_hours_earned: Math.round(rows.reduce((sum, r) => sum + (r.good_actual_qty * r.cycle_time_seconds) / 3600, 0) * 10) / 10,
     },
     shift_breakdown,
     downtime_by_reason,
@@ -662,6 +667,10 @@ export async function buildMonthlyComparisonSnapshot(
     previous,
     deltas: {
       good_output_delta: current.summary.total_good_output - previous.summary.total_good_output,
+      standard_hours_earned_delta: Number(
+        (current.summary.standard_hours_earned - previous.summary.standard_hours_earned).toFixed(1)
+      ),
+      active_days_delta: current.summary.active_days - previous.summary.active_days,
       target_delta: current.summary.total_target - previous.summary.total_target,
       rejects_delta: current.summary.total_rejects - previous.summary.total_rejects,
       shortfall_delta: current.summary.total_shortfall - previous.summary.total_shortfall,
@@ -982,6 +991,7 @@ export async function generateMonthlyAiReport(
     `Strict rules:`,
     `- Reference ONLY exact machine codes, job codes, downtime reasons, and numbers from the JSON below.`,
     `- Do not calculate new numbers (percentage changes, averages, totals). Use the deltas given in the JSON; if a number is not in the JSON, describe it in words instead. Every number in the summary, wins, issues and downtime impact is checked against the JSON.`,
+    `- Your main job is to explain WHY output changed; the dashboard already shows the numbers. Output is measured first in standard_hours_earned (good pieces × standard cycle time; piece counts move with the job mix, so do not judge the month on pieces alone). In the executive summary, name the change in standard_hours_earned and the 2-3 causes that explain most of it, using the evidence in the JSON: downtime_comparison (delta_minutes per reason, e.g. NO_LOAD = no orders, POWER_OFF = power cuts, BREAKDOWN), active_days_delta (fewer working days, e.g. holidays), machine_comparison (one machine falling behind) and the reject rate. Rank causes by size and say plainly when the evidence does not explain the change.`,
     `- Highlight what went well, what went wrong, top downtime drivers, and actionable growth/improvement recommendations tailored to Plant 1 (8 CNC + 2 VMC, Day & Night 12-hour shifts with 8 productive target hours).`,
     ``,
     `Verified Monthly Comparison JSON:`,

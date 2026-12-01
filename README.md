@@ -48,6 +48,13 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Output value, part margins and a "why" for the monthly AI report (PR #22)**
+- **Output value** (finished parts × selling price) on Cost of Losses, with a monthly column and the change from the previous month. Labelled as the value of what was made, not invoiced sales, which the system does not record.
+- **Part Margins** table on Job & Operations: selling price, cost per finished part, margin in ₹ and %, lowest first; a negative margin is marked "loss".
+- **Monthly AI report** now gets **standard hours earned** for both months, the change, and the change in working days. It is told that its main job is to explain *why* output changed from the evidence (downtime by cause, working days, machines), ranked by size, because the dashboard already shows the numbers. No rupees go into AI reports, because supervisors can read them.
+- **Found:** with the sample prices, margins came out at only 3–8% and two parts at a loss. The sample prices assumed machines run at full speed, but the plant runs at about 74%. The sample prices will be corrected with the generator flow fix (next PR).
+- 5 new tests (output value counted once per part, output value + lost sales = target value, margin, loss, missing price): 87 TypeScript tests in all.
+
 **Fixes found with the year of data (PR #21)**
 - **Cost double-counting fixed.** A part passes OP-10 → OP-20 (→ OP-30), so each piece appears in one entry per operation. Lost sales were valued at the full selling price at *every* operation, and material was counted at every operation. Now lost sales are counted only at the part's last operation and material only at its first (routing order from the part's cycle-time standards). On the synthetic year, lost sales value is now about ₹3.8 crore for the year (downtime cost about ₹34 lakh; the two are never added).
 - **Cost per finished part** (overview and monthly table) is now a rolled-up unit cost: each operation's cost per good piece, added up per part, averaged over finished parts. Total cost ÷ finished parts was tried first and swung from ₹83 to ₹285 between months, because of pieces waiting between operations and a fast OP-20 making more pieces than OP-10 fed it. Machine Costs and Part Costs keep *cost per good piece at that operation*, and a part's operations add up to its full cost.
@@ -123,7 +130,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [x] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [x] Automated tests for the calculations, costs and the forecast (82 TypeScript + 17 Python tests, run on every pull request)
+- [x] Automated tests for the calculations, costs and the forecast (87 TypeScript + 17 Python tests, run on every pull request)
 - [x] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -256,13 +263,22 @@ Visible only to the **owner, plant head and manager** (the API leaves them out f
 - **Scrap cost** = rejected pieces × (material cost + cycle time in hours × machine hour rate). A scrapped part wastes its material *and* the machine time spent on it.
 - **Downtime cost** = downtime hours (counted up to the planned hours) × machine hour rate.
 - **One part, several operations:** a part passes OP-10 → OP-20 (→ OP-30 on a VMC), and the same piece appears in one shift entry per operation. So material is counted **once, at the part's first operation**, and lost sales **once, at its last operation** (the routing comes from the part's active cycle-time standards, in operation order).
+- **Output value** = good pieces at the part's last operation × selling price: the money value of what was finished. It is **not invoiced sales**: the system does not record dispatches or payments, so a finished part may still be in stock. The monthly table shows its change from the previous month. Output value + lost sales value = target × selling price.
 - **Lost sales value** = shortfall pieces at the part's last operation × selling price.
 - **Production cost** = planned hours × machine hour rate + pieces made × material cost (material at the first operation only).
 - **Cost per finished part** (overview and monthly table) is a **rolled-up unit cost**: for each part, add the cost per good piece of each of its operations (material sits in the first), then average the parts weighted by finished parts (good pieces out of the last operation). Simply dividing total cost by finished parts was tried first and swung from ₹83 to ₹285 between months, because pieces wait between operations and a fast OP-20 can make more pieces than OP-10 fed it that month. A part with an operation that made no good pieces in the period is left out (its unit cost would be incomplete).
 - **Cost per good piece** (Machine Costs, Part Costs) = production cost of those entries ÷ their good pieces, i.e. the cost of one good piece at that stage. A part's operations add up to its cost per finished part.
+- **Margin per part** = selling price − cost per finished part (also as % of the selling price). Example: sells for ₹150, costs ₹78 → margin ₹72 = 48%. It shows which parts are worth the machine time; a negative margin (shown in red as "loss") means every piece costs more to make than it sells for. Shown in **Part Margins** on Job & Operations, lowest margin first.
 - Downtime cost and lost sales value describe the **same lost time from two sides** (what the idle machine cost, and what the missing parts would have sold for), so they are **never added together**.
 - Records whose part or machine type has no rate yet are counted and shown in an amber note, so a missing rate never silently makes costs look smaller.
-- Shown as: Cost of Losses (overview, with a monthly table), Machine Costs and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
+- Shown as: Cost of Losses (overview, with a monthly table), Machine Costs, Part Margins and Part Costs. Every rate change is audited as `COST_RATES_UPDATED`.
+
+### What the system calculates vs what the AI explains
+
+- **The system** calculates every number and the evidence behind it: output, costs, and month-to-month changes by cause (downtime minutes per reason, working days, each machine). These are exact and tested.
+- **The AI (Gemini)** explains *why*: it reads that evidence, names the 2–3 causes that explain most of a change (for example "fewer standard hours, mainly no load after Diwali, then power cuts"), ranks them, and suggests what to fix. It never calculates, and it says so when the evidence does not explain a change.
+- **The number check** (below) confirms that every number the AI writes is one the system calculated.
+- **Money stays out of the AI reports.** Supervisors can read daily and monthly AI reports, and money is only for the owner, plant head and manager, so the monthly report measures output in **standard hours earned** (good pieces × standard cycle time), not rupees. It also shows standard hours earned in its month-over-month table.
 
 ### AI number check
 

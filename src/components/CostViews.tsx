@@ -34,6 +34,19 @@ function MissingRatesNote({ costs }: { costs: CostMetrics }) {
   );
 }
 
+/** A rupee change with an arrow; the words carry the meaning, the colour only helps. */
+function Change({ value }: { value: number | null }) {
+  if (value === null) return <span className={muted}>–</span>;
+  if (Math.round(value) === 0) return <span className={muted}>no change</span>;
+  const up = value > 0;
+  return (
+    <span className={up ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+      {up ? '▲ +' : '▼ −'}
+      {rupees(Math.abs(value))}
+    </span>
+  );
+}
+
 function Tile({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
     <div className="p-4 rounded-lg bg-[#F4F8FC] dark:bg-[#09182D]">
@@ -52,14 +65,21 @@ export function CostOverview({ costs }: { costs: DashboardCosts }) {
       <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
         <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Cost of Losses (₹)</h3>
         <p className={`text-xs mt-0.5 ${muted}`}>
-          What scrap and stopped machines cost, for the filtered records. Downtime cost and lost sales value look at the
+          What the plant produced in money, and what scrap and stopped machines cost, for the filtered records. Output
+          value is finished parts × selling price: the value of what was made, not invoiced sales (the system does not
+          record dispatches or payments). Downtime cost and lost sales value look at the
           same lost time from two sides (what the idle machine cost, and what the missing parts would have sold for),
           so never add them together. A part passes several operations, so its material is counted once (first
           operation) and its lost sales once (last operation). Visible only to the owner, plant head and manager.
         </p>
       </div>
       <MissingRatesNote costs={s} />
-      <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <Tile
+          label="Output value"
+          value={rupees(s.output_value)}
+          detail="Finished parts (last operation) × selling price"
+        />
         <Tile label="Scrap cost" value={rupees(s.scrap_cost)} detail="Rejected pieces × (material + machine time)" />
         <Tile label="Downtime cost" value={rupees(s.downtime_cost)} detail="Hours stopped × machine hour rate" />
         <Tile label="Lost sales value" value={rupees(s.lost_sales_value)} detail="Finished-part shortfall (last operation) × selling price" />
@@ -74,6 +94,8 @@ export function CostOverview({ costs }: { costs: DashboardCosts }) {
           <thead>
             <tr className={head}>
               <th className="py-2.5 px-4">Month</th>
+              <th className="py-2.5 px-3 text-right">Output value</th>
+              <th className="py-2.5 px-3 text-right">Change vs previous month</th>
               <th className="py-2.5 px-3 text-right">Scrap cost</th>
               <th className="py-2.5 px-3 text-right">Downtime cost</th>
               <th className="py-2.5 px-3 text-right">Lost sales value</th>
@@ -81,9 +103,13 @@ export function CostOverview({ costs }: { costs: DashboardCosts }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
-            {costs.by_month.map((m) => (
+            {costs.by_month.map((m, i) => (
               <tr key={m.month}>
                 <td className="py-2 px-4 font-mono text-xs">{monthLabel(m.month)}</td>
+                <td className={num}>{rupees(m.output_value)}</td>
+                <td className={num}>
+                  <Change value={i > 0 ? m.output_value - costs.by_month[i - 1].output_value : null} />
+                </td>
                 <td className={num}>{rupees(m.scrap_cost)}</td>
                 <td className={num}>{rupees(m.downtime_cost)}</td>
                 <td className={num}>{rupees(m.lost_sales_value)}</td>
@@ -190,6 +216,68 @@ export function PartCostTable({ costs }: { costs: DashboardCosts }) {
             {costs.by_job_operation.length === 0 && (
               <tr>
                 <td colSpan={5} className={`py-8 text-center text-sm ${muted}`}>
+                  No records for the selected filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Job & Operations: what each part earns per piece after its cost. */
+export function PartMarginTable({ costs }: { costs: DashboardCosts }) {
+  const rows = costs.by_part.slice().sort((a, b) => (a.margin_percent ?? Infinity) - (b.margin_percent ?? Infinity));
+  return (
+    <section className={`${card} overflow-hidden`}>
+      <div className="px-6 py-4 border-b border-[#DCE7F3] dark:border-[#1A3152]">
+        <h3 className="text-base font-bold text-[#0B1F3A] dark:text-white">Part Margins (₹)</h3>
+        <p className={`text-xs mt-0.5 ${muted}`}>
+          Margin = selling price − cost to make one finished part: what each part earns after paying for its material
+          and machine time. Lowest margin first; a negative margin (marked "loss") means every piece costs more to make
+          than it sells for. Parts with no finished pieces in the period have no cost per part and show "–".
+        </p>
+      </div>
+      <MissingRatesNote costs={costs.summary} />
+      <div className="overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr className={head}>
+              <th className="py-2.5 px-4">Part</th>
+              <th className="py-2.5 px-3 text-right">Selling price</th>
+              <th className="py-2.5 px-3 text-right">Cost per finished part</th>
+              <th className="py-2.5 px-3 text-right">Margin</th>
+              <th className="py-2.5 px-3 text-right">Margin %</th>
+              <th className="py-2.5 px-4 text-right">Output value</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
+            {rows.map((r) => {
+              const loss = r.margin !== null && r.margin < 0;
+              return (
+                <tr key={r.job_code}>
+                  <td className="py-2 px-4">
+                    <div className="font-medium text-[#0B1F3A] dark:text-white">{r.part_name}</div>
+                    <div className={`font-mono text-xs ${muted}`}>{r.job_code}</div>
+                  </td>
+                  <td className={num}>{rupees(r.selling_price_per_piece, 2)}</td>
+                  <td className={num}>{rupees(r.cost_per_good_piece, 2)}</td>
+                  <td className={`${num} font-semibold ${loss ? 'text-red-700 dark:text-red-400' : ''}`}>
+                    {rupees(r.margin, 2)}
+                    {loss ? ' (loss)' : ''}
+                  </td>
+                  <td className={`${num} ${loss ? 'text-red-700 dark:text-red-400' : ''}`}>
+                    {r.margin_percent === null ? '–' : `${r.margin_percent.toFixed(1)}%`}
+                  </td>
+                  <td className="py-2 px-4 text-right font-mono tabular-nums">{rupees(r.output_value)}</td>
+                </tr>
+              );
+            })}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={6} className={`py-8 text-center text-sm ${muted}`}>
                   No records for the selected filters.
                 </td>
               </tr>
