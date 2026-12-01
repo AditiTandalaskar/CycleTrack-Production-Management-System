@@ -48,6 +48,15 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Synthetic data generator (PR #20)**
+- New `scripts/generate_synthetic_data.py`: one year of shift entries (about 6,200 entries, 6,000+ stoppages and about 300 split-shift allocations) from a model of the shop floor. See section 5.
+- Each run is a **batch** listed in two new tables (`synthetic_batches`, `synthetic_batch_rows`; migration `sql/011_add_synthetic_batches.sql`), so `--delete-batch` removes exactly that data, the AI reports for those dates, and the sample cost rates it set (unless the owner has changed them since). The app never reads these tables, and nothing in the app says the data is synthetic.
+- **Bug fixed: setup script.** `sql/003_seed_plant_setup.py` still imported the old Python app (`app/auth.py`, `app/db.py`), which was deleted when the project moved back to React, so a fresh install failed at Step 4. The shared code now lives in `scripts/plant_db.py`, and the setup was tested on a brand-new database.
+- **Chart fix:** with a year of data, the daily target-vs-output chart had overlapping labels; above 60 days it now shows one bar per week.
+- Checked against the app itself: all generated entries pass the app's data checks, their flags match the TypeScript rules exactly, every target equals floor(hours × 3600 ÷ cycle time), and every entry's downtime equals the sum of its stoppages.
+- **Found with the realistic data** (fixed in the next PR): the piece forecast is weak when the job mix changes, and cost metrics count lost sales and material at every operation of a part.
+- 17 Python tests (`tests/python/test_generator.py`), now also run by GitHub on every pull request.
+
 **Output forecast (PR #19)**
 - New `server/forecast.ts` and the **Output Forecast** block on Production Overview (manager, plant head, owner): plant-wide good output for the next 6 working days.
 - Two models: a baseline (same weekday last week) and Holt-Winters (level + damped trend + weekly pattern), written in TypeScript, no extra library.
@@ -109,7 +118,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [x] Output forecast with a baseline, a better model and a backtest (MAPE)
 - [x] Automated tests for the calculations and the forecast (75 tests, run on every pull request)
-- [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
+- [x] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
 
@@ -126,7 +135,7 @@ A running record of what changed and why, newest first. It will be shortened onc
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`, `sql/010_add_cost_rates.sql`.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`, `sql/010_add_cost_rates.sql`, `sql/011_add_synthetic_batches.sql`.
 
 ### Step 3: Configure `.env`
 Open **PowerShell** in the project folder:
@@ -162,6 +171,18 @@ npm run dev
 ```
 
 Open **http://localhost:3000** in your browser. Stop the app with **Ctrl + C**.
+
+### Step 6 (optional): Fill one year of synthetic data
+The data shown in this project's screenshots is **synthetic**: made by a model of the shop floor, not taken from a real plant. To create it on an empty database (with the virtual environment from Step 4 active):
+
+```powershell
+python scripts/generate_synthetic_data.py --dry-run     # shows what it would create, writes nothing
+python scripts/generate_synthetic_data.py               # one year ending yesterday
+python scripts/generate_synthetic_data.py --list-batches
+python scripts/generate_synthetic_data.py --delete-batch 1
+```
+
+It refuses to run if real shift entries already exist (they would mix), unless `--allow-existing` is given. See section 5 for how the data is made.
 
 ### If the Plant Owner forgets their password
 Nobody can reset the owner from the web page, on purpose. On the computer that runs CycleTrack, open PowerShell in the project folder and run:
@@ -306,3 +327,35 @@ npm test
   ```powershell
   .\scripts\restore_db.ps1 -BackupFile ".\backups\production_mgmt_YYYY-MM-DD_HHMM.sql"
   ```
+
+## 5. Synthetic Data
+
+The year of data used for the screenshots and the test round is **synthetic**. It is produced by `scripts/generate_synthetic_data.py`, a small model of the plant, so every pattern in it has a known cause.
+
+**What it models**
+- **Calendar:** 1 Dec 2025 to 30 Nov 2026 (or the 365 days ending yesterday). Two 12-hour shifts, Monday to Saturday. Off on Sundays and Maharashtra holidays (Christmas, Republic Day, Holi, Gudi Padwa, Maharashtra Day, Independence Day, Ganesh Chaturthi, Dussehra) and a Diwali shutdown on 8–11 Nov 2026.
+- **Routing:** CNC pairs (1-2, 3-4, 5-6, 7-8) run OP-10 and OP-20 of the same part; VMC-1 and VMC-2 run OP-30 of MMF-02, PCP-05, SSS-08 and ESD-09. Each machine changes job every 1–3 weeks, with a setup stop and a first-piece QC wait. About 4% of CNC shifts are split between two jobs by a supervisor.
+- **People:** two teams of 7 operators swap Day and Night every week; each operator has a fixed station and a personal speed (96–102%). op13 joins on 2 Mar 2026 and op14 on 6 Jul 2026; new joiners start at about 78% speed and approach full speed within two months.
+- **Output:** run time × 60 ÷ standard cycle time × a speed factor (operator, learning curve, night shift 5% slower, tool wear, ±3% shift-to-shift variation).
+- **Stoppages:** tool changes (more likely as the tool wears), job setups, monthly maintenance, rare long breakdowns, plant-wide power cuts (load shedding), "no load" when demand is low, and "other" with a note.
+- **Quality:** reject rate 1.4–2.4% per machine, a little higher at night and with a worn tool. Overall about 2.1%.
+- **Demand:** busy weeks before Diwali (12 Oct–7 Nov: no idle machines, 2% faster, three Sunday overtime day shifts), slow weeks after it (more "no load").
+
+**Planted problems** (things the dashboards should reveal)
+- **CNC-5 spindle trouble, July to mid-September:** breakdowns about 15 times more often, fixed by a full-shift bearing replacement on 16 Sep. CNC-5 shows the lowest MTBF.
+- **Bad insert batch on CNC-3 and CNC-4, 15–27 June:** rejects of 7–10%, and one shift at 24% that is flagged.
+- **Counting mistakes and empty entries:** a few entries above 120% of target or with no numbers. Older ones are already checked by a supervisor (with a note); the two most recent wait on **Entries to Check**.
+
+**Result (seed 2026):** about 6,200 entries; OEE about 74% (Availability 90% × Performance 84% × Quality 98%); production efficiency about 74%; reject rate about 2.1%; the biggest downtime causes are no load, power cuts and tool changes.
+
+**Sample cost rates (assumptions, not real prices).** The generator fills these only where the owner has not set a rate:
+
+| Rate | Value |
+|---|---|
+| CNC machine hour | ₹650 |
+| VMC machine hour | ₹900 |
+| Material / selling price per piece | THF-01 ₹120 / ₹200 · MMF-02 ₹95 / ₹225 · PBW-03 ₹22 / ₹60 · FRD-04 ₹140 / ₹185 · PCP-05 ₹110 / ₹270 · GFS-06 ₹160 / ₹240 · HSR-07 ₹260 / ₹350 · SSS-08 ₹75 / ₹175 · ESD-09 ₹210 / ₹415 |
+
+Selling price ≈ material + about ₹1,100 per standard machining hour of all the part's operations (machine cost plus margin).
+
+**Limits:** synthetic entries have no audit-log rows and no correction requests; the same seed always gives the same data.

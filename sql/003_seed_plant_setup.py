@@ -9,16 +9,13 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from app.auth import hash_password, validate_new_password
-from app.db import db_connection
+from plant_db import connect, hash_password, load_env, validate_new_password  # noqa: E402
 
 
 def load_initial_password() -> str:
-    from dotenv import load_dotenv
-
-    load_dotenv()
+    load_env()
     pw = os.getenv("INITIAL_PASSWORD", "")
     problem = validate_new_password(pw)
     if pw.startswith("CHANGE_ME") or problem:
@@ -30,7 +27,8 @@ def load_initial_password() -> str:
 
 
 def run_seed() -> None:
-    with db_connection() as conn:
+    conn = connect()
+    try:
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT COUNT(*) AS cnt FROM roles")
         if cursor.fetchone()["cnt"] > 0:
@@ -199,6 +197,8 @@ def run_seed() -> None:
         conn.commit()
         cursor.close()
         print("Plant setup completed. Every account must change the initial password at first sign-in.")
+    finally:
+        conn.close()
 
 
 if __name__ == "__main__":

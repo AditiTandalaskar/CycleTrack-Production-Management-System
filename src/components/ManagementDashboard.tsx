@@ -370,7 +370,8 @@ export function ManagementDashboard({
                 Daily Target vs. Good Actual Output
               </h3>
               <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6] mt-0.5 mb-4">
-                Aggregated by production date across the filtered shifts and machines.
+                Target and good output per production date across the filtered shifts and machines. When more than
+                60 days are shown, each bar is one week (Monday to Sunday) so the chart stays readable.
               </p>
               <DailyTargetVsGoodChart data={dashboard.daily_trend} />
             </section>
