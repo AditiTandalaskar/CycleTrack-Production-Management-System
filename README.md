@@ -55,7 +55,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [ ] Automated tests for the calculations
+- [x] Automated tests for the calculations (62 tests, run on every pull request)
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -215,6 +215,22 @@ Each cell is the standard cycle time, then the target for a normal 8-hour shift 
 When a supervisor splits a machine's shift between jobs, the target uses the allocated hours instead of 8 (for example GFS-06 OP-20 for 4 hours: `floor(4 × 3600 ÷ 100)` = 144). The owner can change these standards under **Master Data & Settings**; the values above are the starting setup from `sql/003_seed_plant_setup.py`.
 
 ---
+
+### How the calculations are tested
+
+Every screen in the system depends on these formulas, so each one has automated tests in `tests/`. Run them with:
+
+```
+npm test
+```
+
+- **Expected answers are worked out by hand first** and written in the test as a comment (for example `A = 860 ÷ 960 = 0.89583 → 89.58%`), so anyone can check the test itself with a calculator.
+- **Covered:** target, efficiency, reject rate, shortfall, OEE and its three factors, MTTR, MTBF, the downtime Pareto, all cost measures, every data-check rule (with the exact limits, such as 500 allowed and 501 refused for a target of 384), and the AI number check.
+- **Easy-to-miss rules have their own tests:** rates combine from summed counts (not an average of percentages); one machine above target never hides another machine's shortfall; downtime is counted only up to the planned time; performance is capped at 100%; OEE is 0 when a machine was down all day or ran without making anything; split shifts use their own hours.
+- **Totals must reconcile:** on 300 generated entries, Day + Night and the sum of all machines must equal the plant total.
+- **The operator's live preview** uses a separate copy of the basic formulas in the browser, so a test checks that both copies always give the same answer.
+- **The tests were checked by breaking formulas on purpose** (removing the 100% performance cap, and the downtime limit in the cost formula). The tests failed both times, so they really catch mistakes.
+- GitHub runs the tests and the TypeScript check on every pull request (`.github/workflows/tests.yml`).
 
 ## 4. Local Backup & Restore Procedure (18-Month Retention)
 
