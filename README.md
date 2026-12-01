@@ -48,6 +48,14 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Output forecast (PR #19)**
+- New `server/forecast.ts` and the **Output Forecast** block on Production Overview (manager, plant head, owner): plant-wide good output for the next 6 working days.
+- Two models: a baseline (same weekday last week) and Holt-Winters (level + damped trend + weekly pattern), written in TypeScript, no extra library.
+- Backtest on up to 8 past weeks; the model with the lower MAPE is shown. Both MAPEs are on the page.
+- **Problem found while testing:** a few days with almost no output (a shutdown or entries not filled in) pushed the backtest error to ±287%, because MAPE divides by the actual output. Days below half of the median day are now left out of learning and scoring, and the page lists them. With that fix, the same data gave ±1.5%.
+- "Explain this forecast": Gemini writes 2–3 lines from the computed forecast (it does not forecast anything itself); its numbers go through the AI number check, and each use is written to the audit log as `FORECAST_EXPLAINED`.
+- 13 new tests (`tests/forecast.test.ts`).
+
 **Automated tests (PR #18)**
 - Added **Vitest**, a test runner for TypeScript projects. It is a *dev dependency*: it is installed for development and testing only and is not part of the running app. Run the tests with `npm test`.
 - 62 tests in `tests/`, each with its expected answer worked out by hand (see "How the calculations are tested").
@@ -99,8 +107,8 @@ A running record of what changed and why, newest first. It will be shortened onc
 - [x] OEE by machine, part, month, shift and operator; downtime Pareto; MTTR and MTBF; Day vs Night
 - [x] Cost metrics (scrap cost, downtime cost, lost sales value, cost per good piece) for owner, plant head and manager
 - [x] AI report number check (flags any figure the AI wrote that is not in the computed data)
-- [ ] Output forecast with a baseline, a better model and a backtest (MAPE)
-- [x] Automated tests for the calculations (62 tests, run on every pull request)
+- [x] Output forecast with a baseline, a better model and a backtest (MAPE)
+- [x] Automated tests for the calculations and the forecast (75 tests, run on every pull request)
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
 
 ---
@@ -238,6 +246,20 @@ Gemini is told to use only the numbers in the snapshot, but a language model can
 - The prompt also tells Gemini not to calculate new numbers (percentage changes, averages), so a mismatch usually means a real mistake.
 - **Limitation:** the check confirms that a number exists in the data, not that it is attached to the right machine or shift. "CNC-3 ran at 91.2%" passes if 91.2 is any value in the snapshot (for example the Day shift's efficiency). Matching each number to its label is a possible next step.
 - The result is worked out each time a report is opened, from the snapshot saved with that report, so reports saved before this feature are checked too. The counts are also written to the audit log when a report is generated.
+
+### Output forecast
+
+The **Output Forecast** block on Production Overview (manager, plant head and owner) predicts the plant's good output for each of the next **6 working days** (Monday to Saturday). It uses all past entries, not the dashboard filters.
+
+- **Series:** total good output per day. Sundays and holidays have no entries, so they are simply not in the series (never counted as 0). Today is left out because its entries are not complete yet.
+- **Abnormal days:** a day below half of the median day (a half-holiday, a shutdown, or a day whose entries were not filled in) is left out of learning and scoring, and listed on the page. Without this, one 150-piece day against a usual 4,800 makes MAPE explode and teaches the model a false drop.
+- **Baseline model:** same weekday last week (next Tuesday = the most recent Tuesday).
+- **Holt-Winters model** (triple exponential smoothing): keeps a *level*, a *trend* (damped, so a short rise is not projected forever) and a *weekly pattern* by weekday. Its settings (alpha, beta, gamma) are chosen by trying 80 combinations and keeping the one that best predicted each next day of the history.
+- **Backtest:** for each of the last 8 weeks (or fewer if there is less data), both models learn only from the days *before* that week, predict it, and are compared with what really happened. No model ever sees the week it is tested on.
+- **MAPE** (mean absolute percentage error) = average of |actual − forecast| ÷ actual, in %. The model with the lower MAPE is shown, and its MAPE is shown as the *typical error*.
+- **Minimum data:** 24 normal working days (3 weeks to learn from and 1 week to test on). Until then the block says how many days there are so far.
+- **Explain this forecast:** Gemini writes 2–3 lines from the computed numbers. It does not forecast anything itself, and its numbers go through the AI number check.
+- **Limits:** festival holidays and planned shutdowns are not known in advance, so the forecast for those days must be checked against the plan. It forecasts the whole plant, not each machine.
 
 ### Plant routing and standard cycle times
 

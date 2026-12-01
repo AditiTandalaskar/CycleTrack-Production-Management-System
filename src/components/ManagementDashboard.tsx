@@ -10,6 +10,7 @@ import type {
 import { formatMinutesAsHoursAndMins } from '../utils/calculations.ts';
 import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx';
 import { CostOverview, MachineCostTable, PartCostTable } from './CostViews.tsx';
+import { ForecastPanel } from './ForecastPanel.tsx';
 
 export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'people' | 'records';
 
@@ -431,6 +432,8 @@ export function ManagementDashboard({
               </table>
             </div>
           </section>
+
+          {(user.role === 'manager' || user.role === 'plant_head' || user.role === 'owner') && <ForecastPanel />}
 
           {dashboard.costs && <CostOverview costs={dashboard.costs} />}
 

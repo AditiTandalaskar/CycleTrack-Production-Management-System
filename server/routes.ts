@@ -28,6 +28,8 @@ import {
 } from './calculations.ts';
 import {
   ReportError,
+  explainForecast,
+  loadForecast,
   generateDailyAiReport,
   generateMonthlyAiReport,
   getReportsOverview,
@@ -1602,6 +1604,33 @@ export function createApiRouter(): Router {
         operator_performance,
         pending_corrections: pendingCorrections,
       });
+    }
+  );
+
+  // Output forecast for the next working days (Manager, Plant Head & Owner)
+  router.get(
+    '/forecast',
+    requireAuth,
+    requireRoles('manager', 'plant_head', 'owner'),
+    async (_req: AuthenticatedRequest, res: Response) => {
+      res.json(await loadForecast());
+    }
+  );
+
+  router.post(
+    '/forecast/explain',
+    requireAuth,
+    requireRoles('manager', 'plant_head', 'owner'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        res.json(await explainForecast(req.user!.id));
+      } catch (err) {
+        if (err instanceof ReportError) {
+          res.status(err.status).json({ error: err.message });
+          return;
+        }
+        res.status(500).json({ error: 'Unable to explain the forecast.' });
+      }
     }
   );
 

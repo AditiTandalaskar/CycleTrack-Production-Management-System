@@ -8,6 +8,7 @@ import {
   monthlyFactualTexts,
   type NumberCheckResult,
 } from './numberCheck.ts';
+import { addDays, buildForecast, type ForecastResult } from './forecast.ts';
 
 const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const PRIMARY_GEMINI_MODEL = process.env.GEMINI_MODEL?.trim() || FALLBACK_GEMINI_MODEL;
@@ -1115,4 +1116,96 @@ export async function generateMonthlyAiReport(
     await db.exec('ROLLBACK');
     throw err;
   }
+}
+
+/** Plant-wide good output per completed day, and the forecast built from it. */
+export async function loadForecast(): Promise<ForecastResult> {
+  const db = getDb();
+  const lastCompleted = addDays(getPlantTodayDate(), -1);
+  const rows = (await db
+    .prepare(
+      `SELECT production_date AS date, SUM(good_actual_qty) AS value
+       FROM production_records
+       WHERE production_date <= ?
+       GROUP BY production_date
+       ORDER BY production_date ASC`
+    )
+    .all(lastCompleted)) as Array<{ date: string; value: number | string }>;
+  return buildForecast(
+    rows.map((r) => ({ date: r.date, value: Number(r.value) })),
+    lastCompleted
+  );
+}
+
+export interface ForecastExplanation {
+  lines: string[];
+  model_name: string;
+  number_check: NumberCheckResult;
+}
+
+/** Gemini explains the forecast in plain words. It does not predict anything itself. */
+export async function explainForecast(actorUserId: number): Promise<ForecastExplanation> {
+  const forecast = await loadForecast();
+  if (forecast.status !== 'ok') {
+    throw new ReportError(
+      400,
+      `The forecast needs at least ${forecast.working_days_needed} working days of entries; there are ${forecast.working_days_available}.`
+    );
+  }
+  const ai = getGeminiClient();
+  const prompt = [
+    'Explain this 6-working-day output forecast for Plant 1 (8 CNC + 2 VMC) to the plant owner and managers.',
+    'Strict rules:',
+    '- The forecast is already calculated. Do NOT make your own prediction or change any number.',
+    '- Use ONLY numbers that appear in the JSON. Do not calculate new numbers (totals, averages, % changes). Every number you write is checked against the JSON.',
+    '- Write 2 or 3 short plain-English lines: which model was chosen and why (its backtest error vs the baseline), what the next days look like (highest and lowest day), and how much to trust it (typical error).',
+    '- "baseline" means the same weekday last week; "holt_winters" learns level, trend and the weekly pattern; MAPE is the average % error in the backtest.',
+    '',
+    'Forecast JSON:',
+    JSON.stringify({ ...forecast, history: forecast.history.slice(-12) }, null, 2),
+  ].join('\n');
+
+  let lines: string[];
+  let modelUsed = PRIMARY_GEMINI_MODEL;
+  try {
+    const generated = await generateContentWithRetry(ai, prompt, {
+      systemInstruction:
+        'You explain production forecasts that were already calculated by a statistical model. You never forecast yourself and you only use the numbers you are given.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          lines: { type: Type.ARRAY, items: { type: Type.STRING }, description: '2 or 3 short sentences.' },
+        },
+        required: ['lines'],
+      },
+    });
+    modelUsed = generated.modelUsed;
+    const parsed = JSON.parse((generated.response.text ?? '').trim() || '{}') as { lines?: string[] };
+    if (!Array.isArray(parsed.lines) || parsed.lines.length === 0) {
+      throw new ReportError(502, 'Gemini API returned an empty forecast explanation.');
+    }
+    lines = parsed.lines;
+  } catch (err) {
+    throw mapGeminiError(err);
+  }
+
+  const number_check = checkReportNumbers(lines, forecast);
+  const db = getDb();
+  await db
+    .prepare(
+      `INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, before_json, after_json, reason)
+       VALUES ('forecast', 0, 'FORECAST_EXPLAINED', ?, NULL, ?, ?)`
+    )
+    .run(
+      actorUserId,
+      JSON.stringify({
+        model: modelUsed,
+        chosen_model: forecast.chosen_model,
+        numbers_checked: number_check.numbers_checked,
+        numbers_not_found: number_check.unmatched.length,
+      }),
+      'Gemini explained the output forecast.'
+    );
+  return { lines, model_name: modelUsed, number_check };
 }
