@@ -545,3 +545,47 @@ export interface ReportsOverviewPayload {
   recent_daily_reports: RecentDailyReportDigest[];
 }
 
+
+export interface ForecastDailyPoint {
+  date: string;
+  value: number;
+}
+
+export interface ForecastRow {
+  date: string;
+  weekday: string;
+  baseline: number;
+  holt_winters: number;
+  forecast: number;
+}
+
+export type ForecastPayload =
+  | {
+      status: 'not_enough_data';
+      working_days_available: number;
+      working_days_needed: number;
+      days_left_out: ForecastDailyPoint[];
+    }
+  | {
+      status: 'ok';
+      horizon_days: number;
+      working_days_available: number;
+      working_days_needed: number;
+      days_left_out: ForecastDailyPoint[];
+      chosen_model: 'holt_winters' | 'baseline';
+      typical_error_percent: number | null;
+      backtest: {
+        weeks_tested: number;
+        days_tested: number;
+        baseline_mape: number | null;
+        holt_winters_mape: number | null;
+      };
+      history: ForecastDailyPoint[];
+      forecast: ForecastRow[];
+    };
+
+export interface ForecastExplanation {
+  lines: string[];
+  model_name: string;
+  number_check: NumberCheckResult;
+}
