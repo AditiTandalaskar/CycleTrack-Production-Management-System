@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { getDb } from './db.ts';
 import { checkRecord, describeFlags } from './dataChecks.ts';
+import { BREAKDOWN_REASON_CODE, buildPareto, calculateReliability } from './calculations.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -1444,24 +1445,95 @@ export function createApiRouter(): Router {
         ...aggregateMetrics(group),
       }));
 
-      // Downtime analysis by reason across filtered records
+      // Every stoppage of the filtered records, read in chunks.
+      const stoppageRows: Array<{ record_id: number; reason_code: string; reason_name: string; duration_minutes: number }> = [];
       const recordIds = rows.map((r) => r.id);
-      let downtime_by_reason: Array<{ reason_code: string; reason_name: string; stoppage_count: number; total_minutes: number }> = [];
-      if (recordIds.length > 0) {
-        const placeholders = recordIds.map(() => '?').join(',');
-        downtime_by_reason = await db
+      for (let i = 0; i < recordIds.length; i += 1000) {
+        const chunk = recordIds.slice(i, i + 1000);
+        const part = (await db
           .prepare(
-            `SELECT dr.reason_code, dr.reason_name,
-                    COUNT(de.id) AS stoppage_count,
-                    ROUND(SUM(de.duration_minutes), 2) AS total_minutes
-             FROM downtime_events de
-             JOIN downtime_reasons dr ON dr.id = de.reason_id
-             WHERE de.record_id IN (${placeholders})
-             GROUP BY dr.id, dr.reason_code, dr.reason_name
-             ORDER BY total_minutes DESC`
+            `SELECT de.record_id, dr.reason_code, dr.reason_name, de.duration_minutes
+             FROM downtime_events de JOIN downtime_reasons dr ON dr.id = de.reason_id
+             WHERE de.record_id IN (${chunk.map(() => '?').join(',')})`
           )
-          .all(...recordIds) as unknown as typeof downtime_by_reason;
+          .all(...chunk)) as typeof stoppageRows;
+        stoppageRows.push(...part);
       }
+
+      // Downtime by reason, largest first, with Pareto shares.
+      const reasonMap = new Map<string, { reason_code: string; reason_name: string; stoppage_count: number; total_minutes: number }>();
+      for (const st of stoppageRows) {
+        const entry = reasonMap.get(st.reason_code) ?? {
+          reason_code: st.reason_code,
+          reason_name: st.reason_name,
+          stoppage_count: 0,
+          total_minutes: 0,
+        };
+        entry.stoppage_count += 1;
+        entry.total_minutes += st.duration_minutes;
+        reasonMap.set(st.reason_code, entry);
+      }
+      const downtime_pareto = buildPareto(
+        Array.from(reasonMap.values()).map((r) => ({ ...r, total_minutes: Number(r.total_minutes.toFixed(2)) }))
+      );
+      const downtime_by_reason = downtime_pareto.map(({ reason_code, reason_name, stoppage_count, total_minutes }) => ({
+        reason_code,
+        reason_name,
+        stoppage_count,
+        total_minutes,
+      }));
+
+      // MTTR and MTBF per machine and for the whole selection.
+      const machineOfRecord = new Map(rows.map((r) => [r.id, r.machine_id]));
+      const breakdowns = stoppageRows.filter((st) => st.reason_code === BREAKDOWN_REASON_CODE);
+      const reliability = calculateReliability(summary.run_minutes, breakdowns);
+      const machine_performance_full = machine_performance.map((m) => ({
+        ...m,
+        ...calculateReliability(
+          m.run_minutes,
+          breakdowns.filter((b) => machineOfRecord.get(b.record_id) === m.machine_id)
+        ),
+      }));
+
+      // OEE by month.
+      const monthMap = new Map<string, RawRecordRow[]>();
+      for (const r of rows) {
+        const key = r.production_date.slice(0, 7);
+        const list = monthMap.get(key) ?? [];
+        list.push(r);
+        monthMap.set(key, list);
+      }
+      const monthly_trend = Array.from(monthMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, group]) => ({ month, ...aggregateMetrics(group) }));
+
+      // Day vs Night.
+      const shift_comparison = (['DAY', 'NIGHT'] as const).map((code) => {
+        const group = rows.filter((r) => r.shift_code === code);
+        return {
+          shift_code: code,
+          operators_active: new Set(group.map((g) => g.operator_code)).size,
+          ...aggregateMetrics(group),
+        };
+      });
+
+      // Each operator's results.
+      const operatorMap = new Map<string, RawRecordRow[]>();
+      for (const r of rows) {
+        const list = operatorMap.get(r.operator_code) ?? [];
+        list.push(r);
+        operatorMap.set(r.operator_code, list);
+      }
+      const operator_performance = Array.from(operatorMap.values())
+        .map((group) => ({
+          operator_code: group[0].operator_code,
+          operator_name: group[0].operator_name,
+          day_shifts: group.filter((g) => g.shift_code === 'DAY').length,
+          night_shifts: group.filter((g) => g.shift_code === 'NIGHT').length,
+          flagged_entries: group.filter((g) => g.review_flags).length,
+          ...aggregateMetrics(group),
+        }))
+        .sort((a, b) => a.operator_code.localeCompare(b.operator_code));
 
       const pendingCorrections = (
         await db.prepare("SELECT COUNT(*) AS cnt FROM correction_requests WHERE status = 'PENDING'").get() as { cnt: number }
@@ -1471,9 +1543,14 @@ export function createApiRouter(): Router {
         summary,
         shift_breakdown,
         daily_trend,
-        machine_performance,
+        machine_performance: machine_performance_full,
         job_operation_analysis,
         downtime_by_reason,
+        downtime_pareto,
+        reliability,
+        monthly_trend,
+        shift_comparison,
+        operator_performance,
         pending_corrections: pendingCorrections,
       });
     }

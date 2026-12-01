@@ -50,6 +50,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 - [x] First-sign-in password change for every account
 - [x] Forgot-password requests: supervisors reset operators, the owner resets other staff, the owner sees every decision
 - [x] Owner password recovery script (run on the server computer only)
+- [x] OEE by machine, part, month, shift and operator; downtime Pareto; MTTR and MTBF; Day vs Night
 - [ ] AI report number check (flags any figure the AI wrote that is not in the computed data)
 - [ ] OEE (Availability × Performance × Quality) and downtime Pareto
 - [ ] Realistic synthetic data generator (one year, 8 CNC + 2 VMC, 14 operators)
@@ -69,7 +70,7 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 3. Open `sql/002_create_app_user.sql`, replace `'REPLACE_WITH_STRONG_PASSWORD'` with a strong password of your choice, and execute it.
    - The application **never connects as MySQL `root`**; it connects only as `prod_app`@`localhost` with `SELECT, INSERT, UPDATE, DELETE` permissions on `production_mgmt`.
 
-> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`.
+> **Upgrading an older database?** Run the newer files once, in order: `sql/004_add_review_flags.sql`, `sql/005_add_ai_reports.sql`, `sql/006_add_password_change.sql`, `sql/007_add_password_reset_requests.sql`, `sql/008_add_flag_review.sql`, `sql/009_add_breakdown_reason.sql`.
 
 ### Step 3: Configure `.env`
 Open **PowerShell** in the project folder:
@@ -148,6 +149,22 @@ Type a new starting password twice (it is not shown on screen). The owner signs 
 - **Reject rate (%)** = `rejected_qty / (good_actual_qty + rejected_qty) * 100` (displays `Unavailable` if total produced is 0).
 - **Total downtime (minutes)** = sum of stoppage durations converted to minutes. Tracked separately without reducing the shift target or claiming exact parts lost.
 - **Multi-record summaries**: Aggregated from summed counts (`sum(good) / sum(target)`, `sum(rejected) / sum(total_produced)`), never averaged row percentages.
+
+### Plant metrics: OEE, reliability and losses
+
+All of these use the same filtered records as the rest of the dashboard and are worked out from summed minutes and pieces, never by averaging percentages.
+
+- **Planned time** = allocated productive hours × 60 (8 hours = 480 minutes per machine shift; a split shift uses the supervisor's allocated hours).
+- **Availability (%)** = (planned time − downtime) ÷ planned time. Downtime counts only up to the planned time, so a 12-hour stoppage cannot push it below 0.
+- **Performance (%)** = (pieces made × standard cycle time) ÷ run time, capped at 100%. Over 100% usually means the standard cycle time is wrong, which the data checks already flag.
+- **Quality (%)** = good pieces ÷ all pieces made.
+- **OEE (%)** = Availability × Performance × Quality. Shown by machine, part and operation, month, shift and operator.
+- **Machine breakdown** is the stoppage reason *Machine Breakdown* (planned maintenance is a separate reason and does not count).
+- **MTTR** (mean time to repair) = breakdown minutes ÷ number of breakdowns. Shorter is better.
+- **MTBF** (mean time between failures) = run time ÷ number of breakdowns. Longer is better.
+- **Downtime Pareto** = stoppage reasons sorted from the largest loss, with each reason's share and the running total. Reasons up to about 80% are marked *Top cause*.
+- **Operator results** = target attainment (good ÷ target), reject rate, OEE, Day/Night shift count and flagged entries per operator.
+- **Day vs Night** = every measure above for each shift, side by side.
 
 ### Plant routing and standard cycle times
 

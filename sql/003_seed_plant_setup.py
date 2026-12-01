@@ -144,6 +144,7 @@ def run_seed() -> None:
             ("NEW_JOB_SETUP", "New Job Setup", 0),
             ("TOOL_CHANGE", "Tool Change", 0),
             ("MACHINE_MAINTENANCE", "Machine Maintenance", 0),
+            ("BREAKDOWN", "Machine Breakdown", 0),
             ("OTHER", "Other", 1),
         ]
         cursor.executemany(

@@ -187,6 +187,19 @@ export interface AggregatedMetrics {
   total_shortfall: number;
   total_above_target: number;
   total_downtime_minutes: number;
+  planned_minutes: number;
+  run_minutes: number;
+  availability: number | null;
+  performance: number | null;
+  quality: number | null;
+  oee: number | null;
+}
+
+export interface ReliabilityMetrics {
+  breakdown_count: number;
+  breakdown_minutes: number;
+  mttr_minutes: number | null;
+  mtbf_minutes: number | null;
 }
 
 export interface ShiftAllocation {
@@ -223,11 +236,32 @@ export interface DashboardPayload {
     }
   >;
   machine_performance: Array<
+    AggregatedMetrics &
+      ReliabilityMetrics & {
+        machine_id: number;
+        machine_code: string;
+        machine_name: string;
+        machine_type: 'CNC' | 'VMC';
+      }
+  >;
+  downtime_pareto: Array<{
+    reason_code: string;
+    reason_name: string;
+    stoppage_count: number;
+    total_minutes: number;
+    share_percent: number;
+    cumulative_percent: number;
+  }>;
+  reliability: ReliabilityMetrics;
+  monthly_trend: Array<AggregatedMetrics & { month: string }>;
+  shift_comparison: Array<AggregatedMetrics & { shift_code: 'DAY' | 'NIGHT'; operators_active: number }>;
+  operator_performance: Array<
     AggregatedMetrics & {
-      machine_id: number;
-      machine_code: string;
-      machine_name: string;
-      machine_type: 'CNC' | 'VMC';
+      operator_code: string;
+      operator_name: string;
+      day_shifts: number;
+      night_shifts: number;
+      flagged_entries: number;
     }
   >;
   job_operation_analysis: Array<
