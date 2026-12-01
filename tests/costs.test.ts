@@ -1,6 +1,6 @@
 /** Cost formulas, in rupees. Expected numbers are worked out by hand in the comments. */
 import { describe, expect, it } from 'vitest';
-import { calculateCosts, type CostRates, type CostableRecord } from '../server/costs.ts';
+import { calculateCosts, partMargin, type CostRates, type CostableRecord } from '../server/costs.ts';
 
 // CNC hour rate ₹600; part 1 has ONE operation (10): material ₹50 a piece, sells for ₹200 a piece.
 // Part 3 has TWO operations, 10 then 20 (like OP-10 → OP-20): material ₹50, sells for ₹200.
@@ -109,6 +109,37 @@ describe('a part with two operations is costed once per part', () => {
   });
 });
 
+describe('output value and margin', () => {
+  it('output value = finished good pieces × selling price, counted once per part', () => {
+    // one-operation part: 350 × ₹200 = ₹70,000
+    expect(calculateCosts([rec({})], rates).output_value).toBe(70000);
+    // two-operation part: only OP-20's 350 finished pieces count, not OP-10's as well
+    const both = calculateCosts([rec({ job_id: 3, operation_id: 10 }), rec({ job_id: 3, operation_id: 20 })], rates);
+    expect(both.output_value).toBe(70000);
+  });
+
+  it('output value + lost sales value = target × selling price', () => {
+    // 350 made + 34 short = 384 target; 384 × ₹200 = ₹76,800
+    const c = calculateCosts([rec({})], rates);
+    expect(c.output_value + c.lost_sales_value).toBe(76800);
+  });
+
+  it('margin = selling price − cost per finished part', () => {
+    // sells for ₹150, costs ₹78 → ₹72, which is 72 ÷ 150 = 48%
+    expect(partMargin(150, 78)).toEqual({ margin: 72, margin_percent: 48 });
+  });
+
+  it('shows a loss as a negative margin', () => {
+    // sells for ₹60, costs ₹66 → −₹6, which is −6 ÷ 60 = −10%
+    expect(partMargin(60, 66)).toEqual({ margin: -6, margin_percent: -10 });
+  });
+
+  it('has no margin without a price or a cost', () => {
+    expect(partMargin(null, 78)).toEqual({ margin: null, margin_percent: null });
+    expect(partMargin(150, null)).toEqual({ margin: null, margin_percent: null });
+  });
+});
+
 describe('cost rules', () => {
   it('counts downtime only up to the planned hours', () => {
     // 600 min of downtime in an 8 h (480 min) plan → 480 ÷ 60 × ₹600 = ₹4,800, not ₹6,000
@@ -150,6 +181,7 @@ describe('cost rules', () => {
 
   it('returns zeros for no records', () => {
     expect(calculateCosts([], rates)).toEqual({
+      output_value: 0,
       scrap_cost: 0,
       downtime_cost: 0,
       lost_sales_value: 0,

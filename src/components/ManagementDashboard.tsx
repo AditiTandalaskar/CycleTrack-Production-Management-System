@@ -9,7 +9,7 @@ import type {
 } from '../types.ts';
 import { formatMinutesAsHoursAndMins } from '../utils/calculations.ts';
 import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx';
-import { CostOverview, MachineCostTable, PartCostTable } from './CostViews.tsx';
+import { CostOverview, MachineCostTable, PartCostTable, PartMarginTable } from './CostViews.tsx';
 import { ForecastPanel } from './ForecastPanel.tsx';
 
 export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'people' | 'records';
@@ -697,6 +697,7 @@ export function ManagementDashboard({
           </div>
         </section>
 
+        {dashboard.costs && <PartMarginTable costs={dashboard.costs} />}
         {dashboard.costs && <PartCostTable costs={dashboard.costs} />}
         </div>
       )}

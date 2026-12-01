@@ -225,6 +225,7 @@ export interface ShiftAllocation {
 }
 
 export interface CostMetrics {
+  output_value: number;
   scrap_cost: number;
   downtime_cost: number;
   lost_sales_value: number;
@@ -237,6 +238,15 @@ export interface DashboardCosts {
   summary: CostMetrics;
   by_month: Array<CostMetrics & { month: string }>;
   by_machine: Array<CostMetrics & { machine_id: number; machine_code: string; machine_type: string }>;
+  by_part: Array<
+    CostMetrics & {
+      job_code: string;
+      part_name: string;
+      selling_price_per_piece: number | null;
+      margin: number | null;
+      margin_percent: number | null;
+    }
+  >;
   by_job_operation: Array<CostMetrics & { job_code: string; part_name: string; operation_code: string }>;
 }
 
@@ -421,6 +431,7 @@ export interface MonthlyPeriodSummary {
     active_days: number;
     machines_active: number;
     operators_active: number;
+    standard_hours_earned: number;
   };
   shift_breakdown: Array<AggregatedMetrics & { shift_code: 'DAY' | 'NIGHT' }>;
   downtime_by_reason: Array<{
@@ -451,6 +462,8 @@ export interface MonthlyComparisonSnapshot {
   previous: MonthlyPeriodSummary;
   deltas: {
     good_output_delta: number;
+    standard_hours_earned_delta: number;
+    active_days_delta: number;
     target_delta: number;
     rejects_delta: number;
     shortfall_delta: number;

@@ -2,7 +2,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { getDb } from './db.ts';
 import { checkRecord, describeFlags } from './dataChecks.ts';
 import { BREAKDOWN_REASON_CODE, buildPareto, calculateReliability } from './calculations.ts';
-import { calculateCosts, type CostPerPieceBasis, type CostRates } from './costs.ts';
+import { calculateCosts, partMargin, type CostPerPieceBasis, type CostRates } from './costs.ts';
 import {
   createAuthMiddleware,
   createSessionToken,
@@ -1615,6 +1615,16 @@ export function createApiRouter(): Router {
             (r) => ({ machine_id: r.machine_id, machine_code: r.machine_code, machine_type: r.machine_type }),
             'operation_pieces'
           ),
+          // One row per part: output value and margin per finished part.
+          by_part: byKey(
+            (r) => r.job_code,
+            (r) => ({
+              job_code: r.job_code,
+              part_name: r.part_name,
+              selling_price_per_piece: rates.partRates.get(r.job_id)?.selling_price_per_piece ?? null,
+            }),
+            'finished_parts'
+          ).map((p) => ({ ...p, ...partMargin(p.selling_price_per_piece, p.cost_per_good_piece) })),
           by_job_operation: byKey(
             (r) => `${r.job_code}__${r.operation_code}`,
             (r) => ({ job_code: r.job_code, part_name: r.part_name, operation_code: r.operation_code }),
