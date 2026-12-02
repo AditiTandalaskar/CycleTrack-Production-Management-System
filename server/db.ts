@@ -39,8 +39,15 @@ export function getPool(): Pool {
       'DB_PASSWORD is not set in .env. Copy .env.example to .env and fill in the prod_app password.'
     );
   }
+  const host = process.env.DB_HOST || '127.0.0.1';
+  // MySQL 8 signs users in with caching_sha2_password. After MySQL restarts (for
+  // example when the computer is switched on), its first sign-in needs the server's
+  // public key. mysql2 refuses to fetch it unless told it is safe. That is safe only
+  // when the database is on this same computer, so it is allowed for local hosts only.
+  const databaseIsOnThisComputer = ['localhost', '127.0.0.1', '::1'].includes(host);
   pool = mysql.createPool({
-    host: process.env.DB_HOST || '127.0.0.1',
+    host,
+    allowPublicKeyRetrieval: databaseIsOnThisComputer,
     port: Number(process.env.DB_PORT || 3306),
     database: process.env.DB_NAME || 'production_mgmt',
     user: process.env.DB_USER || 'prod_app',

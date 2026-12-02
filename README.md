@@ -48,6 +48,10 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Fix: app would not start after MySQL restarted**
+- **Problem:** `npm run dev` stopped with "Server requested authentication using caching_sha2_password, which needs the server's RSA public key". MySQL 8 asks for this key on the first sign-in after it restarts, and the newer `mysql2` refuses to fetch it by default.
+- **Fix:** the app now allows it only when `DB_HOST` is this same computer (`localhost`, `127.0.0.1`, `::1`). A database on another computer still needs TLS, so nothing weakens for remote use.
+
 **Generator: parts flow through the routing, realistic prices (PR #24)**
 - **Problem:** each machine of a CNC pair ran a full shift on its own operation, so OP-20 (usually faster) often made about twice as many pieces as OP-10 had fed it. Example: FRD-04 in January, 6,013 at OP-10 and 11,289 at OP-20. That is impossible on a real floor.
 - **First fix:** work in progress between operations, so a later operation can only machine pieces the earlier one has made, and idle time is logged as No Load "Waiting for parts from OP-10". This was correct but harsh: OP-20 machines then stood idle 23–44% of the time, and efficiency fell to 54%.
