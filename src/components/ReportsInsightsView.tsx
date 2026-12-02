@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
-  FileText,
   RefreshCw,
   TrendingUp,
 } from 'lucide-react';
@@ -456,23 +455,10 @@ export function ReportsInsightsView({ user }: ReportsInsightsViewProps) {
                 </div>
               </div>
             ) : (
-              <div className="p-5 rounded-lg border border-[#DCE7F3] dark:border-[#1A3152] bg-[#F4F8FC]/50 dark:bg-[#09182D] flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="text-sm font-semibold text-[#0B1F3A] dark:text-white">
-                    Daily 3–4 line summary not generated yet for {daily.date}
-                  </div>
-                  <p className="text-xs text-[#556F8C] dark:text-[#9FB8D6]">
-                    Click &ldquo;Generate Daily Report&rdquo; to create and save a 3–4 line briefing from these {daily.summary.record_count} shift entries.
-                  </p>
+              <div className="p-5 rounded-lg border border-[#DCE7F3] dark:border-[#1A3152] bg-[#F4F8FC]/50 dark:bg-[#09182D]">
+                <div className="text-sm font-semibold text-[#0B1F3A] dark:text-white">
+                  Daily 3–4 line summary not generated yet for {daily.date}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleGenerateDaily}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>Generate Daily Report</span>
-                </button>
               </div>
             )}
 

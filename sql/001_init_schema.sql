@@ -22,10 +22,10 @@ CREATE TABLE IF NOT EXISTS users (
   full_name VARCHAR(120) NOT NULL,
   role_id INT NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
-  must_change_password TINYINT(1) NOT NULL DEFAULT 1,
+  is_active TINYINT NOT NULL DEFAULT 1,
+  must_change_password TINYINT NOT NULL DEFAULT 1,
   password_changed_at DATETIME NULL,
-  is_demo TINYINT(1) NOT NULL DEFAULT 0,
+  is_demo TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_users_role FOREIGN KEY (role_id) REFERENCES roles(id)
 ) ENGINE=InnoDB;
@@ -45,8 +45,8 @@ CREATE TABLE IF NOT EXISTS machines (
   machine_code VARCHAR(32) NOT NULL UNIQUE,
   machine_name VARCHAR(120) NOT NULL,
   machine_type ENUM('CNC', 'VMC') NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
-  is_demo TINYINT(1) NOT NULL DEFAULT 0,
+  is_active TINYINT NOT NULL DEFAULT 1,
+  is_demo TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   job_code VARCHAR(40) NOT NULL UNIQUE,
   part_name VARCHAR(140) NOT NULL,
   vehicle_segment ENUM('Two-Wheeler', 'Three-Wheeler', 'Shared') NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
-  is_demo TINYINT(1) NOT NULL DEFAULT 0,
+  is_active TINYINT NOT NULL DEFAULT 1,
+  is_demo TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS operations (
   machine_type ENUM('CNC', 'VMC', 'ANY') NOT NULL DEFAULT 'CNC',
   default_cycle_seconds INT NOT NULL DEFAULT 60,
   sort_order INT NOT NULL DEFAULT 10,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  is_active TINYINT NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -104,7 +104,7 @@ CREATE TABLE IF NOT EXISTS job_operation_standards (
   job_id INT NOT NULL,
   operation_id INT NOT NULL,
   cycle_time_seconds INT NOT NULL,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  is_active TINYINT NOT NULL DEFAULT 1,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_job_op_std (job_id, operation_id),
   CONSTRAINT chk_std_cycle_positive CHECK (cycle_time_seconds > 0),
@@ -116,8 +116,8 @@ CREATE TABLE IF NOT EXISTS downtime_reasons (
   id INT AUTO_INCREMENT PRIMARY KEY,
   reason_code VARCHAR(40) NOT NULL UNIQUE,
   reason_name VARCHAR(140) NOT NULL,
-  requires_note TINYINT(1) NOT NULL DEFAULT 0,
-  is_active TINYINT(1) NOT NULL DEFAULT 1,
+  requires_note TINYINT NOT NULL DEFAULT 0,
+  is_active TINYINT NOT NULL DEFAULT 1,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -158,10 +158,10 @@ CREATE TABLE IF NOT EXISTS production_records (
   flags_reviewed_by INT NULL,
   flags_reviewed_at DATETIME NULL,
   flags_review_note VARCHAR(255) NULL,
-  is_demo TINYINT(1) NOT NULL DEFAULT 0,
-  correction_request_used TINYINT(1) NOT NULL DEFAULT 0,
-  edit_window_open TINYINT(1) NOT NULL DEFAULT 0,
-  is_locked TINYINT(1) NOT NULL DEFAULT 0,
+  is_demo TINYINT NOT NULL DEFAULT 0,
+  correction_request_used TINYINT NOT NULL DEFAULT 0,
+  edit_window_open TINYINT NOT NULL DEFAULT 0,
+  is_locked TINYINT NOT NULL DEFAULT 0,
   submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uq_production_slot (production_date, shift_code, machine_id, job_id, operation_id, operator_id),
