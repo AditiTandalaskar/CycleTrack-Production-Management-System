@@ -287,6 +287,13 @@ function buildRecordFilters(req: AuthenticatedRequest) {
       params.push(jId);
     }
   }
+  if (req.query.operation_id) {
+    const oId = Number(req.query.operation_id);
+    if (Number.isInteger(oId) && oId > 0) {
+      conditions.push('pr.operation_id = ?');
+      params.push(oId);
+    }
+  }
   if (typeof req.query.search === 'string' && req.query.search.trim().length > 0) {
     const term = `%${req.query.search.trim()}%`;
     conditions.push(
