@@ -32,6 +32,7 @@ export function ManagementDashboard({
   const [shiftCode, setShiftCode] = useState<'ALL' | 'DAY' | 'NIGHT'>('ALL');
   const [machineId, setMachineId] = useState('ALL');
   const [jobId, setJobId] = useState('ALL');
+  const [operationId, setOperationId] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
@@ -58,6 +59,7 @@ export function ManagementDashboard({
     if (shiftCode !== 'ALL') params.set('shift_code', shiftCode);
     if (machineId !== 'ALL') params.set('machine_id', machineId);
     if (jobId !== 'ALL') params.set('job_id', jobId);
+    if (operationId !== 'ALL') params.set('operation_id', operationId);
     if (searchQuery.trim()) params.set('search', searchQuery.trim());
     return params;
   }
@@ -83,7 +85,7 @@ export function ManagementDashboard({
   useEffect(() => {
     loadDashboardAndRecords();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateFrom, dateTo, shiftCode, machineId, jobId, searchQuery]);
+  }, [dateFrom, dateTo, shiftCode, machineId, jobId, operationId, searchQuery]);
 
   async function handleExportCsv() {
     setExporting(true);
@@ -102,6 +104,7 @@ export function ManagementDashboard({
     setShiftCode('ALL');
     setMachineId('ALL');
     setJobId('ALL');
+    setOperationId('ALL');
     setSearchQuery('');
   }
 
@@ -196,7 +199,7 @@ export function ManagementDashboard({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
           <div>
             <label htmlFor="mgmt-from" className="block text-xs font-medium mb-1">
               From Date
@@ -268,6 +271,24 @@ export function ManagementDashboard({
               {meta.jobs.map((j) => (
                 <option key={j.id} value={j.id}>
                   {j.job_code} — {j.part_name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mgmt-operation" className="block text-xs font-medium mb-1">
+              Operation
+            </label>
+            <select
+              id="mgmt-operation"
+              value={operationId}
+              onChange={(e) => setOperationId(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] bg-white dark:bg-[#09182D] text-xs"
+            >
+              <option value="ALL">All Operations</option>
+              {meta.operations.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.operation_code} — {o.operation_name}
                 </option>
               ))}
             </select>
@@ -467,7 +488,7 @@ export function ManagementDashboard({
                   {dashboard.shift_breakdown.map((s) => (
                     <tr key={`${s.production_date}_${s.shift_code}`} className="hover:bg-[#F4F8FC]/60 dark:hover:bg-[#102442]">
                       <td className="py-2.5 px-4 font-mono text-xs whitespace-nowrap">
-                        {s.production_date} · {s.shift_code}
+                        {s.production_date} ({weekdayShort(s.production_date)}) · {s.shift_code}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                         {s.machines_active}
@@ -1117,6 +1138,11 @@ function FragmentRow({
       )}
     </>
   );
+}
+
+/** 'Mon', 'Tue' ... for a YYYY-MM-DD date (read as UTC so the day never shifts). */
+function weekdayShort(isoDate: string): string {
+  return new Date(`${isoDate}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 }
 
 function pctText(value: number | null | undefined): string {

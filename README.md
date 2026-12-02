@@ -52,6 +52,12 @@ A running record of what changed and why, newest first. It will be shortened onc
 - **Problem:** `npm run dev` stopped with "Server requested authentication using caching_sha2_password, which needs the server's RSA public key". MySQL 8 asks for this key on the first sign-in after it restarts, and the newer `mysql2` refuses to fetch it by default.
 - **Fix:** the app now allows it only when `DB_HOST` is this same computer (`localhost`, `127.0.0.1`, `::1`). A database on another computer still needs TLS, so nothing weakens for remote use.
 
+**Owner testing round: small fixes**
+- **Operation filter** on the Production Overview filters (All / OP-10 / OP-20 / OP-30, shown with the operation name). Without it, a machine and part filter could mix operations, and the screen did not say which one was being shown. The server takes a new `operation_id` parameter. Check: the three operations add up exactly to the whole year (15,80,170 target).
+- The **shift summary** table shows the weekday next to each date, for example `2026-11-28 (Sat) · DAY`.
+- The empty daily-report box on **Reports & AI Insights** no longer has a second "Generate" button; the button in the header is the only one.
+- `sql/001_init_schema.sql` no longer uses the old integer display widths (`TINYINT(1)`, `INT(11)`), so MySQL 8 shows no warnings when it runs. `sql/002_create_app_user.sql` comment now names this application.
+
 **Generator: parts flow through the routing, realistic prices (PR #24)**
 - **Problem:** each machine of a CNC pair ran a full shift on its own operation, so OP-20 (usually faster) often made about twice as many pieces as OP-10 had fed it. Example: FRD-04 in January, 6,013 at OP-10 and 11,289 at OP-20. That is impossible on a real floor.
 - **First fix:** work in progress between operations, so a later operation can only machine pieces the earlier one has made, and idle time is logged as No Load "Waiting for parts from OP-10". This was correct but harsh: OP-20 machines then stood idle 23–44% of the time, and efficiency fell to 54%.

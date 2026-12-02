@@ -5,7 +5,7 @@
 CREATE USER IF NOT EXISTS 'prod_app'@'localhost'
   IDENTIFIED BY 'REPLACE_WITH_STRONG_PASSWORD';
 
--- Grant only the DML permissions required by the Streamlit application.
+-- Grant only the DML permissions required by the CycleTrack application.
 -- No DROP, ALTER, GRANT OPTION, or global privileges are granted.
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON production_mgmt.*
