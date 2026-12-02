@@ -48,6 +48,10 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Fix: app would not start after MySQL restarted**
+- **Problem:** `npm run dev` stopped with "Server requested authentication using caching_sha2_password, which needs the server's RSA public key". MySQL 8 asks for this key on the first sign-in after it restarts, and the newer `mysql2` refuses to fetch it by default.
+- **Fix:** the app now allows it only when `DB_HOST` is this same computer (`localhost`, `127.0.0.1`, `::1`). A database on another computer still needs TLS, so nothing weakens for remote use.
+
 **Owner testing round: small fixes**
 - **Operation filter** on the Production Overview filters (All / OP-10 / OP-20 / OP-30, shown with the operation name). Without it, a machine and part filter could mix operations, and the screen did not say which one was being shown. The server takes a new `operation_id` parameter. Check: the three operations add up exactly to the whole year (15,80,170 target).
 - The **shift summary** table shows the weekday next to each date, for example `2026-11-28 (Sat) · DAY`.
