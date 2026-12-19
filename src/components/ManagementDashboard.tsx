@@ -12,6 +12,10 @@ import { DailyTargetVsGoodChart, DowntimeByReasonChart } from './DataCharts.tsx'
 import { CostOverview, MachineCostTable, PartCostTable, PartMarginTable } from './CostViews.tsx';
 import { ForecastPanel } from './ForecastPanel.tsx';
 
+// The All Records table draws this many rows at a time. Drawing a full year
+// (about 6,200 records) at once froze the browser.
+const RECORDS_PAGE_SIZE = 100;
+
 export type ManagementTab = 'overview' | 'machines' | 'jobs' | 'downtime' | 'people' | 'records';
 
 interface ManagementDashboardProps {
@@ -38,6 +42,7 @@ export function ManagementDashboard({
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [records, setRecords] = useState<ProductionRecord[]>([]);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [recordsPage, setRecordsPage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -83,9 +88,17 @@ export function ManagementDashboard({
   }
 
   useEffect(() => {
+    // New filters give a new list, so start again from its first page.
+    setRecordsPage(0);
+    setExpandedId(null);
     loadDashboardAndRecords();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateFrom, dateTo, shiftCode, machineId, jobId, operationId, searchQuery]);
+
+  const recordsPageCount = Math.max(1, Math.ceil(records.length / RECORDS_PAGE_SIZE));
+  const safeRecordsPage = Math.min(recordsPage, recordsPageCount - 1);
+  const firstRecordIndex = safeRecordsPage * RECORDS_PAGE_SIZE;
+  const visibleRecords = records.slice(firstRecordIndex, firstRecordIndex + RECORDS_PAGE_SIZE);
 
   async function handleExportCsv() {
     setExporting(true);
@@ -882,7 +895,7 @@ export function ManagementDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DCE7F3] dark:divide-[#1A3152]">
-                  {records.map((r) => {
+                  {visibleRecords.map((r) => {
                     const isExpanded = expandedId === r.id;
                     return (
                       <FragmentRow
@@ -897,6 +910,41 @@ export function ManagementDashboard({
                   })}
                 </tbody>
               </table>
+              <div className="px-6 py-3 border-t border-[#DCE7F3] dark:border-[#1A3152] flex items-center justify-between gap-4 text-xs text-[#556F8C] dark:text-[#9FB8D6]">
+                <span>
+                  Showing {firstRecordIndex + 1}–{firstRecordIndex + visibleRecords.length} of {records.length}.
+                  Export CSV includes all filtered records.
+                </span>
+                {recordsPageCount > 1 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedId(null);
+                        setRecordsPage(safeRecordsPage - 1);
+                      }}
+                      disabled={safeRecordsPage === 0}
+                      className="px-3 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] font-semibold disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <span className="font-mono">
+                      Page {safeRecordsPage + 1} of {recordsPageCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpandedId(null);
+                        setRecordsPage(safeRecordsPage + 1);
+                      }}
+                      disabled={safeRecordsPage >= recordsPageCount - 1}
+                      className="px-3 py-1.5 rounded-lg border border-[#C6D8EC] dark:border-[#24436D] font-semibold disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </section>
