@@ -48,6 +48,10 @@ browser (React + Tailwind)  ──HTTP/JSON──>  Node.js API (Express)  ─�
 
 A running record of what changed and why, newest first. It will be shortened once the project is finished.
 
+**Fix: All Records & CSV page froze the browser**
+- **Problem:** the page drew every filtered record at once. With the full year (about 6,200 records, around 70,000 table cells) the browser stopped responding as soon as the page opened.
+- **Fix:** the table now shows 100 records per page with Previous and Next buttons, and goes back to page 1 when the filters change. The server and the records request are unchanged, and **Export CSV** still exports every filtered record.
+
 **Fix: app would not start after MySQL restarted**
 - **Problem:** `npm run dev` stopped with "Server requested authentication using caching_sha2_password, which needs the server's RSA public key". MySQL 8 asks for this key on the first sign-in after it restarts, and the newer `mysql2` refuses to fetch it by default.
 - **Fix:** the app now allows it only when `DB_HOST` is this same computer (`localhost`, `127.0.0.1`, `::1`). A database on another computer still needs TLS, so nothing weakens for remote use.
