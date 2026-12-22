@@ -19,7 +19,7 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 - **Bad insert batch on CNC-3 and CNC-4, 15–27 June:** rejects of 7–10%, and one shift at 24% that is flagged.
 - **Counting mistakes and empty entries:** a few entries above 120% of target or with no numbers. Older ones are already checked by a supervisor (with a note); the two most recent wait on **Entries to Check**.
 
-**Result (seed 2026):** about 7,300 entries and 2,500 split-shift allocations; OEE about 72% (Availability 88% × Performance 84% × Quality 98%); production efficiency about 71.5%; reject rate about 2.2%. The biggest downtime causes are no load (low demand and waiting for parts), job setups and changeovers, tool changes and power cuts. Margins are 16–28% per part, and monthly output value is ₹79 lakh to ₹1.17 crore (highest in the pre-Diwali October rush).
+**Result (seed 2026):** 7,344 entries and about 2,500 split-shift allocations; OEE 72.45% (Availability 87.86% × Performance 84.31% × Quality 97.82%); production efficiency 71.5%; reject rate 2.18%. The biggest downtime causes are no load (low demand and waiting for parts), job setups and changeovers, tool changes and power cuts. Margins are 16–28% per part, and monthly output value is ₹79 lakh to ₹1.17 crore (highest in the pre-Diwali October rush).
 
 **Sample cost rates (assumptions, not real prices).** The generator sets these from the batch's first month, only for a machine type or part that has no rate at all; deleting the batch removes them unless the owner has changed them:
 
@@ -29,6 +29,6 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 | VMC machine hour | ₹900, then ₹950 from Apr 2026 |
 | Material / selling price per piece | THF-01 ₹120 / ₹230 (₹240 from Apr 2026) · MMF-02 ₹95 / ₹295 · PBW-03 ₹22 / ₹72 (₹75 from Apr 2026) · FRD-04 ₹140 / ₹215 (₹225 from Apr 2026) · PCP-05 ₹110 / ₹350 · GFS-06 ₹160 / ₹280 · HSR-07 ₹260 / ₹405 · SSS-08 ₹75 / ₹225 (₹235 from Apr 2026) · ESD-09 ₹210 / ₹535 |
 
-The prices were set from each part's actual cost to make in the generated year (all its operations at the machine hour rates, plus material), for margins of about 14–26%. The April 2026 revision (power tariff up, four customer price increases) shows the "effective from" rate history in the Cost Rates form.
+The prices were set from each part's actual cost to make in the generated year (all its operations at the machine hour rates, plus material). On the current year of 7,344 entries, margins come out at 16–28% per part. The April 2026 revision (power tariff up, four customer price increases) shows the "effective from" rate history in the Cost Rates form.
 
 **Limits:** synthetic entries have no audit-log rows and no correction requests; the same seed always gives the same data.
