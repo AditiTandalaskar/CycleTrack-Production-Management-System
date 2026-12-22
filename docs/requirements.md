@@ -30,6 +30,6 @@ Shift window is 12 hours with 8 productive hours used as the target basis. Night
 
 8 CNC turning centres (CNC-1…CNC-8) and 2 vertical machining centres (VMC-1, VMC-2). 9 two/three-wheeler components. Operations OP-10 and OP-20 run on CNC; OP-30 runs on VMC.
 
-## Planned (see README roadmap)
+## Built since these requirements
 
-OEE, downtime Pareto, forecasting, Docker.
+OEE (availability × performance × quality), MTTR and MTBF, downtime Pareto, Day vs Night comparison, cost metrics (scrap cost, downtime cost, output value, lost sales value, part margins), a backtested 6-day output forecast, and AI daily and monthly reports with an automatic number check. Details: [CALCULATIONS.md](CALCULATIONS.md).
