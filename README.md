@@ -2,7 +2,9 @@
 
 **Every shift on a CNC/VMC shop floor: what was made, what was lost, and why.**
 
-CycleTrack is a production logging and analytics system I built during my manufacturing R&D internship, for a machine shop with **8 CNC turning centres and 2 vertical machining centres (VMC)** running two 12-hour shifts. Operators log each shift's output, rejects and stoppages. Supervisors review unusual entries and plan split shifts. Managers and the owner see OEE, downtime causes, costs, a tested output forecast and AI-written reports whose every number is checked against the data.
+CycleTrack is a production logging and analytics system for a machine shop with **8 CNC turning centres and 2 vertical machining centres (VMC)** running two 12-hour shifts. Operators log each shift's output, rejects and stoppages. Supervisors review unusual entries and plan split shifts. Managers and the owner see OEE, downtime causes, costs, a tested output forecast and AI-written reports whose every number is checked against the data.
+
+It started during my R&D internship at Aavishkar Engineering (Feb–May 2026), where I first digitised shift reporting with QR codes and Google Forms. I then built it into this full system as freelance work for the same plant (Sep–Nov 2026), to make the data secure, checked and useful for decisions.
 
 ![Production Overview](screenshots/01-production-overview.png)
 
