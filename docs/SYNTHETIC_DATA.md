@@ -19,7 +19,7 @@ The year of data used for the screenshots and the test round is **synthetic**. I
 - **Bad insert batch on CNC-3 and CNC-4, 15–27 June:** rejects of 7–10%, and one shift at 24% that is flagged.
 - **Counting mistakes and empty entries:** a few entries above 120% of target or with no numbers. Older ones are already checked by a supervisor (with a note); the two most recent wait on **Entries to Check**.
 
-**Result (seed 2026):** 7,344 entries and about 2,500 split-shift allocations; OEE 72.45% (Availability 87.86% × Performance 84.31% × Quality 97.82%); production efficiency 71.5%; reject rate 2.18%. The biggest downtime causes are no load (low demand and waiting for parts), job setups and changeovers, tool changes and power cuts. Margins are 16–28% per part, and monthly output value is ₹79 lakh to ₹1.17 crore (highest in the pre-Diwali October rush).
+**Result (seed 2026):** 7,344 entries and 2,548 split-shift allocations; OEE 72.45% (Availability 87.86% × Performance 84.31% × Quality 97.82%); production efficiency 71.5%; reject rate 2.18%. The biggest downtime causes are no load (low demand and waiting for parts), job setups and changeovers, tool changes and power cuts. Margins are 16–28% per part, and monthly output value is ₹79 lakh to ₹1.17 crore (highest in the pre-Diwali October rush).
 
 **Sample cost rates (assumptions, not real prices).** The generator sets these from the batch's first month, only for a machine type or part that has no rate at all; deleting the batch removes them unless the owner has changed them:
 
