@@ -97,6 +97,28 @@ All formulas (OEE, MTTR, MTBF, costs, forecast, AI number check) are written out
 
 ---
 
+## Plant routing and standard cycle times
+
+All 9 parts go through **OP-10** (CNC setup 1: facing & turning) and **OP-20** (CNC setup 2: flip, back-face & chamfer) on any of **CNC-1 to CNC-8**. Four parts also need **OP-30** (drilling, pockets or spline) on **VMC-1 or VMC-2**.
+
+Each cell is the standard cycle time, then the target for a normal 8-hour shift (`floor(8 × 3600 ÷ cycle time)`). These 22 standards set every target in the app and drive the synthetic data.
+
+| Part | OP-10 (CNC) | OP-20 (CNC) | OP-30 (VMC) |
+|---|---|---|---|
+| THF-01 Threaded Hub Flange | 180 s → 160 | 75 s → 384 | – |
+| MMF-02 Multi-Hole Mounting Flange | 150 s → 192 | 75 s → 384 | 195 s → 147 |
+| PBW-03 Plain Bushing / Thrust Washer | 75 s → 384 | 45 s → 640 | – |
+| FRD-04 Forged Recessed Disc / Hub | 95 s → 303 | 50 s → 576 | – |
+| PCP-05 Pocketed Cam / Clutch Plate | 105 s → 274 | 75 s → 384 | 345 s → 83 |
+| GFS-06 Grooved Flanged Stub Shaft | 155 s → 185 | 100 s → 288 | – |
+| HSR-07 Heavy Stepped Rotor Shaft | 150 s → 192 | 150 s → 192 | – |
+| SSS-08 Slender Stepped Shaft (Grooved) | 135 s → 213 | 135 s → 213 | 60 s → 480 |
+| ESD-09 External Splined Drive Shaft | 145 s → 198 | 140 s → 205 | 390 s → 73 |
+
+The values are the starting setup from [`sql/003_seed_plant_setup.py`](sql/003_seed_plant_setup.py); the owner can change them under **Master Data & Settings**. Split shifts use the supervisor's allocated hours instead of 8 (see [docs/CALCULATIONS.md](docs/CALCULATIONS.md#plant-routing-and-standard-cycle-times)).
+
+---
+
 ## How it is built
 
 ```
